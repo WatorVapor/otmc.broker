@@ -1,7 +1,7 @@
 // multi-bridge-server.js
 
 import {parseMqttAuthFromProtocol,verifyMqttAuth,calculateMqttBackendId} from './CertAuth.mjs';
-import {createNewConnection, releaseConnection } from './MqttProxy.mjs';
+import {createNewConnection, releaseConnection, relayMessageToBackend} from './MqttProxy.mjs';
 
 
 // ============================================================
@@ -50,7 +50,7 @@ const handleProtocols = (protocols, request) => {
 const handleConnection = (ws, req) => {
     console.log('[ClientSession] handleConnection req.backEndId:=<', req.backEndId, '>');
     const backendId = req.backEndId;
-    const connectId = createNewConnection(backendId);
+    const connectId = createNewConnection(backendId,ws);
     if (!connectId) {
         ws.close(4003, 'Backend unavailable');
         return;
@@ -64,6 +64,11 @@ const handleConnection = (ws, req) => {
     ws.on('message', (data) => {
         const text = Buffer.isBuffer(data) ? data.toString() : String(data);
         console.log('[ClientSession] handleConnection text:=<', text, '>');
+        const isRelaySuccess = relayMessageToBackend(backendId, req.mqttConnectId, text);
+        if (!isRelaySuccess) {
+            console.error('[ClientSession] handleConnection relayMessageToBackend failed');
+            ws.close(4004, 'Failed to relay message to backend');
+        }
     });
 
     ws.on('close', () => {

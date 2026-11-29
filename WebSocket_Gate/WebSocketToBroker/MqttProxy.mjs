@@ -26,6 +26,11 @@ function releaseConnection(connectionId) {
     console.log('[MqttProxy] releaseConnection connectionId:=<',connectionId,'>');
 }
 
+function relayMessageToBackend(backendId, connectionId, message) {
+    console.log('[MqttProxy] relayMessageToBackend backendId:=<',backendId,'> connectionId:=<',connectionId,'> message:=<',message,'>');
+    return true;
+}
+
 
 function getBackendClient(backendId) {
     console.log('[MqttProxy] creating connection to backend:=<',backendId,'>');
@@ -154,4 +159,4 @@ function mqttMatch(filter, topic) {
     return f.length === t.length;
 }
 
-export { createNewConnection,  releaseConnection };
+export { createNewConnection,  releaseConnection, relayMessageToBackend };
