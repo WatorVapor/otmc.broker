@@ -1,7 +1,7 @@
 // multi-bridge-server.js
 
 import {parseMqttAuthFromProtocol,verifyMqttAuth,calculateMqttBackendId} from './CertAuth.mjs';
-import {createNewConnection, getBackendClient, releaseBackend, acquireTopic,releaseTopic } from './MqttProxy.mjs';
+import {createNewConnection, releaseConnection } from './MqttProxy.mjs';
 
 
 // ============================================================
@@ -18,20 +18,20 @@ function parseRequestParams(req) {
 const handleVerifyClient = (info, done) => {
     const raw = info.req.headers['sec-websocket-protocol'];
     if (!raw || !raw.trim()) {
-        console.warn('[verifyClient] missing sec-websocket-protocol');
+        console.warn('[verifyClient] handleVerifyClient missing sec-websocket-protocol');
         return cb(false, 401, 'Missing subprotocol');
     }
-    console.log('[ClientSession] handleVerifyClient raw:=<', raw, '>');
+    // console.log('[ClientSession] handleVerifyClient raw:=<', raw, '>');
     const protocols = raw.split(',').map(s => s.trim()).filter(Boolean);
-    console.log('[ClientSession] handleVerifyClient protocols:=<', protocols, '>');
+    // console.log('[ClientSession] handleVerifyClient protocols:=<', protocols, '>');
     const {auth, certChain} = parseMqttAuthFromProtocol(protocols);
-    console.log('[ClientSession] handleVerifyClient auth:=<', auth, '>');
-    console.log('[ClientSession] handleVerifyClient certChain:=<', certChain, '>');
+    // console.log('[ClientSession] handleVerifyClient auth:=<', auth, '>');
+    // console.log('[ClientSession] handleVerifyClient certChain:=<', certChain, '>');
     const isValid = verifyMqttAuth(auth, certChain);
     console.log('[ClientSession] handleVerifyClient verifyMqttAuth result:=<', isValid, '>');
     if (isValid) {
         info.req.backEndId = calculateMqttBackendId(certChain);
-        console.log('[ClientSession] handleProtocols info.req.backEndId:=<', info.req.backEndId, '>');
+        console.log('[ClientSession] handleVerifyClient info.req.backEndId:=<', info.req.backEndId, '>');
         done(true);
     } else {
         done(false, 4001, 'Unauthorized');
@@ -40,7 +40,7 @@ const handleVerifyClient = (info, done) => {
 
 
 const handleProtocols = (protocols, request) => {
-    console.log('[ClientSession]  handleProtocols protocols=:<',protocols,'>');
+    // console.log('[ClientSession] handleProtocols protocols=:<',protocols,'>');
     console.log('[ClientSession] handleProtocols request.backEndId:=<', request.backEndId, '>');
     return "mqtt";
 }
@@ -57,54 +57,24 @@ const handleConnection = (ws, req) => {
     }
     req.mqttConnectId = connectId;
 
-    const sub = acquireTopic(entry, backendId, ws, topic);
-    console.log(`[ClientSession] client connected: backend=${backendId}, topic=${topic}`);
-
     ws.isAlive = true;
     ws.on('pong', () => { ws.isAlive = true; });
 
     // ===== 浏览器 -> MQTT =====
     ws.on('message', (data) => {
         const text = Buffer.isBuffer(data) ? data.toString() : String(data);
-
-        let pubTopic;
-        let payload;
-        try {
-            const msg = JSON.parse(text);
-            pubTopic = msg.topic || topic;
-            if (msg.payload === undefined) {
-                payload = text;
-            } else if (typeof msg.payload === 'string' || Buffer.isBuffer(msg.payload)) {
-                payload = msg.payload;
-            } else {
-                payload = JSON.stringify(msg.payload);
-            }
-        } catch {
-            pubTopic = topic;
-            payload = text;
-        }
-
-        if (!mqttMatch(topic, pubTopic)) {
-            console.warn(
-                `[ClientSession] publish denied: topic "${pubTopic}" outside subscription "${topic}"`
-            );
-            return;
-        }
-        if (/[+#]/.test(pubTopic)) {
-            console.warn(`[ClientSession] publish denied: topic "${pubTopic}" contains wildcard`);
-            return;
-        }
-
-        entry.client.publish(pubTopic, payload);
+        console.log('[ClientSession] handleConnection text:=<', text, '>');
     });
 
     ws.on('close', () => {
-        console.log(`[ClientSession] client disconnected: backend=${backendId}, topic=${topic}`);
-        releaseTopic(entry, backendId, sub);
-        releaseBackend(backendId);
+        console.log(`[ClientSession] client disconnected: backend=${backendId}, mqttConnectId=${req.mqttConnectId}`);
+        releaseConnection(req.mqttConnectId);
     });
 
-    ws.on('error', (err) => console.error('[ClientSession] error:', err.message));
+    ws.on('error', (err) => {
+        console.error('[ClientSession] error:', err.message)
+        releaseConnection(req.mqttConnectId);
+    });
 };
 
 const clearAllConnection = () => {

@@ -128,23 +128,133 @@ const readMqttBackendConfig = () => {
             console.warn(`[MqttBackEnd] ${file}: 没有 'server' 行，跳过`);
             continue;
         }
-        backends[parsed.name] = parsed;
+        const backendAddress = parsed.name.replace(/^mqtt_backend_/, '');
+        backends[backendAddress] = parsed;
     }
-    for (const name of Object.keys(backends)) {
-        console.log('Parsed MQTT name:=<', name, '>');
-        console.log('Parsed MQTT backend:=<', backends[name], '>');
+    for (const address of Object.keys(backends)) {
+        console.log('Parsed MQTT address:=<', address, '>');
+        console.log('Parsed MQTT backend:=<', backends[address], '>');
     }   
     return backends;
 };
 
 const BACKENDS = readMqttBackendConfig();
-const matchBackendById = (backendId) => {
-    for (const [name, backend] of Object.entries(BACKENDS)) {
-        if (name === backendId) {
-            return backend;
+
+
+// ------------------------------------------------------------
+// base58 解码（行为对齐 Lua 的 base58.decode）
+// ------------------------------------------------------------
+const BASE58_ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+const BASE58_INDEX = new Map([...BASE58_ALPHABET].map((ch, i) => [ch, i]));
+
+function base58Decode(str) {
+    if (!str) return new Uint8Array(0);
+
+    // 前导 '1' 每个代表一个 0x00 字节
+    let zeros = 0;
+    while (zeros < str.length && str[zeros] === '1') zeros++;
+
+    // 缓冲区大小上界：log(58)/log(256) ≈ 0.733
+    const size = Math.floor(((str.length - zeros) * 733) / 1000) + 1;
+    const b256 = new Uint8Array(size);
+    let length = 0;
+
+    for (let i = zeros; i < str.length; i++) {
+        let carry = BASE58_INDEX.get(str[i]);
+        if (carry === undefined) throw new Error(`invalid base58 char: ${str[i]}`);
+        let j = 0;
+        for (let k = size - 1; (carry !== 0 || j < length) && k >= 0; k--, j++) {
+            carry += 58 * b256[k];
+            b256[k] = carry & 0xff;
+            carry = Math.floor(carry / 256);
+        }
+        length = j;
+    }
+
+    // 去掉 b256 中多余的前导 0，再在前面补 zeros 个 0
+    let start = 0;
+    while (start < size && b256[start] === 0) start++;
+
+    const out = new Uint8Array(zeros + (size - start));
+    out.set(b256.subarray(start), zeros);
+    return out;
+}
+
+// 对齐 Lua 的 base58_prefix_to_int64：
+// 解码后取前 8 字节，大端拼成 64 位无符号整数；不足 8 字节返回 null
+function base58PrefixToInt64(s) {
+    if (!s) return null;
+    let decoded;
+    try {
+        decoded = base58Decode(s);
+    } catch (e) {
+        return null;
+    }
+    if (decoded.length < 8) {
+        console.warn(`[MqttBackEnd] base58PrefixToInt64: bad input <${s}>`);
+        return null;
+    }
+    let v = 0n;
+    for (let i = 0; i < 8; i++) {
+        v = (v << 8n) | BigInt(decoded[i]);
+    }
+    return v;
+}
+
+// 对齐 Lua 的 calculate_distance / xor_distance_int
+function calculateDistance(a, b) {
+    const ai = base58PrefixToInt64(a);
+    const bi = base58PrefixToInt64(b);
+    if (ai === null || bi === null) return null;
+    return ai ^ bi; // BigInt 均为非负，等价于无符号 XOR
+}
+
+// ------------------------------------------------------------
+// matchBackendById：对齐 Lua find_closest_backend
+// 返回完整 HAProxy backend 名，如 "mqtt_backend_xxx"；未找到返回 null
+// ------------------------------------------------------------
+const matchBackendById = (peerId) => {
+    console.log('[MqttBackEnd] matchBackendById peerId:=<', peerId, '>');
+    const backEndIds = Object.keys(BACKENDS);
+    console.log('[MqttBackEnd] matchBackendById backEndIds:=<', backEndIds, '>');
+
+    if (!peerId) {
+        console.warn('[MqttBackEnd] matchBackendById: empty peerId');
+        return null;
+    }
+
+    let closestBackend = null;
+    let closestDistance = null;
+
+    for (const backendId of backEndIds) {
+        const distance = calculateDistance(peerId, backendId);
+        if (distance === null) {
+            console.warn(
+                `[MqttBackEnd] matchBackendById: failed to calculate distance for backendId=<${backendId}>`
+            );
+            continue;
+        }
+
+        console.log(
+            `[MqttBackEnd] distance peerId=<${peerId}> backendId=<${backendId}> = ${distance}`
+        );
+
+        // BigInt 非负比较，等价于 Lua 的 math.ult(distance, closest_distance)
+        if (closestDistance === null || distance < closestDistance) {
+            closestDistance = distance;
+            closestBackend = backendId;
         }
     }
-    return null;
+
+    console.log(
+        '[MqttBackEnd] matchBackendById closest backend:=<',
+        closestBackend,
+        '> distance:=<',
+        closestDistance === null ? null : closestDistance.toString(),
+        '>'
+    );
+
+    return BACKENDS[closestBackend];
 };
 
 export { matchBackendById };
