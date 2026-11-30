@@ -6,31 +6,106 @@ import crypto from 'crypto';
 // ============================================================
 // 6. MQTT 连接池
 // ============================================================
-const pools = new Map();
-const topicRefs = new Map();
-const IDLE_TIMEOUT_MS = 60_000;
+// ============================================================
+// 连接表：connectionId -> { backendId, entry, subs: Set }
+//   entry  : 连接池中的条目（getBackendClient 返回的那个）
+//   subs   : 本连接持有的 topic 订阅引用（release 时逐个减引用）
+// ============================================================
+const connections = new Map();
 
+// ============================================================
+// 创建连接：从池里取（或新建）一个后端 MQTT client，
+// 登记一条 connectionId，返回给调用方（WS 层）
+// ============================================================
 function createNewConnection(backendId) {
-    console.log('[MqttProxy] createNewConnection backendId:=<',backendId,'>');
+    const entry = getBackendClient(backendId);
+    if (!entry) {
+        console.warn('[MqttProxy] createNewConnection backend not found:', backendId);
+        return null;
+    }
+
     const connectionId = `${backendId}-${crypto.randomBytes(16).toString('hex')}`;
-    console.log('[MqttProxy] createNewConnection connectionId:=<',connectionId,'>');
-    const backEnd = matchBackendById(backendId);
-    console.log('[MqttProxy] createNewConnection backEnd:=<',backEnd,'>');
-    if (!backEnd) return null;
+    connections.set(connectionId, {
+        backendId,
+        entry,
+        subs: new Set(),
+    });
 
-
+    console.log(
+        '[MqttProxy] createNewConnection',
+        { backendId, connectionId, refCount: entry.refCount }
+    );
     return connectionId;
 }
 
+// ============================================================
+// 释放连接：先把本连接持有的 topic 引用全部释放，
+// 再从后端连接池减引用（池内 refCount 归零后由空闲定时器回收）
+// ============================================================
 function releaseConnection(connectionId) {
-    console.log('[MqttProxy] releaseConnection connectionId:=<',connectionId,'>');
+    const conn = connections.get(connectionId);
+    if (!conn) {
+        console.warn('[MqttProxy] releaseConnection unknown:', connectionId);
+        return;
+    }
+
+    for (const sub of conn.subs) {
+        releaseTopic(conn.entry, conn.backendId, sub);
+    }
+    conn.subs.clear();
+
+    releaseBackend(conn.backendId);
+    connections.delete(connectionId);
+
+    console.log(
+        '[MqttProxy] releaseConnection',
+        { connectionId, refCountLeft: conn.entry.refCount }
+    );
 }
 
+// ============================================================
+// 转发：把一条消息 publish 到后端 MQTT（纯转发，不做其他任何事）
+//   - 只校验 connection 归属和 message 结构
+//   - 成功后立即返回 true，不等 publish 回调（fire-and-forget）
+//   - publish 失败只打日志，不回传（失败由上层 MQTT 的 QoS/回调兜底）
+// ============================================================
 function relayMessageToBackend(backendId, connectionId, message) {
-    console.log('[MqttProxy] relayMessageToBackend backendId:=<',backendId,'> connectionId:=<',connectionId,'> message:=<',message,'>');
-    return true;
-}
+    const conn = connections.get(connectionId);
+    if (!conn) {
+        console.warn('[MqttProxy] relay: unknown connectionId', connectionId);
+        return false;
+    }
+    if (conn.backendId !== backendId) {
+        console.warn('[MqttProxy] relay: backend mismatch', { backendId, actual: conn.backendId });
+        return false;
+    }
+    if (!message || typeof message.topic !== 'string' || message.topic.length === 0) {
+        console.warn('[MqttProxy] relay: invalid message');
+        return false;
+    }
+    if (!conn.entry.client.connected) {
+        console.warn('[MqttProxy] relay: client not connected', backendId);
+        return false;
+    }
 
+    const payload = message.payload ?? '';
+    const options = message.options ?? { qos: 0 };
+
+    try {
+        conn.entry.client.publish(message.topic, payload, options, (err) => {
+            if (err) {
+                console.error(
+                    `[MqttProxy] publish "${message.topic}" error:`,
+                    err.message
+                );
+            }
+        });
+        return true;
+    } catch (e) {
+        console.error('[MqttProxy] publish throw:', e?.message);
+        return false;
+    }
+}
 
 function getBackendClient(backendId) {
     console.log('[MqttProxy] creating connection to backend:=<',backendId,'>');
