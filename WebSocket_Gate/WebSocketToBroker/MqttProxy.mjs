@@ -1,268 +1,206 @@
 // multi-bridge-server.js
-import mqtt from 'mqtt';
 import { matchBackendById } from './MqttBackEnd.mjs';
 import crypto from 'crypto';
+import net from 'net';
+import tls from 'tls';
+import fs from 'fs';
 
+// ============================================================
+// 0. 可选：MQTT 报文边界解析器
+//    纯 TCP 透传模式下用不到；如果你确认其它地方也不再使用，
+//    下面这一段连同 `mqtt-packet` 依赖都可以删掉
+// ============================================================
 import { parser, generate } from 'mqtt-packet';
 
-/**
- * 创建基于 mqtt-packet 的边界解析器
- * @param {(packet: object, raw: Buffer) => void} onPacket 每收满一个完整报文时回调
- * @param {object} [opts]
- * @param {number} [opts.protocolVersion=4] 4=MQTT 3.1.1, 5=MQTT 5.0
- * @returns {{ feed: (chunk: Buffer) => void, reset: () => void, parser: object }}
- */
 export function createPacketBoundaryParser(onPacket, { protocolVersion = 4 } = {}) {
   const p = parser({ protocolVersion });
-
   p.on('packet', (packet) => {
-    // packet 是结构化的完整 MQTT 报文对象
-    // raw 是它重新编码后的 Buffer（如需原始字节可自行维护映射）
     const raw = generate(packet);
     onPacket(packet, raw);
   });
-
-  p.on('error', (err) => {
-    // 剩余长度非法 / 未知报文类型 / 报文过大等
-    throw err;
-  });
-
+  p.on('error', (err) => { throw err; });
   return {
     feed(chunk) { p.parse(chunk); },
-    reset() { /* mqtt-packet 不暴露 reset，需重建 parser */ },
+    reset() { /* mqtt-packet 不支持 reset，需要重建 */ },
     parser: p,
   };
 }
 
 // ============================================================
-// 6. MQTT 连接池
-// ============================================================
-// ============================================================
-// 连接表：connectionId -> { backendId, entry, subs: Set }
-//   entry  : 连接池中的条目（getBackendClient 返回的那个）
-//   subs   : 本连接持有的 topic 订阅引用（release 时逐个减引用）
+// 1. 连接表
+//   connectionId -> { backendId, entry:{ socket, server }, wss, subs }
 // ============================================================
 const connections = new Map();
 
 // ============================================================
-// 创建连接：从池里取（或新建）一个后端 MQTT client，
-// 登记一条 connectionId，返回给调用方（WS 层）
+// 2. 后端 TCP/TLS 连接参数
 // ============================================================
-function createNewConnection(backendId) {
-    const entry = getBackendClient(backendId);
-    if (!entry) {
-        console.warn('[MqttProxy] createNewConnection backend not found:', backendId);
-        return null;
-    }
+function buildTlsOptions(server) {
+  const opts = {
+    host: server.host,                // IPv6 字符串直接给，不要拼 URL
+    port: server.port,
+    rejectUnauthorized: server.verify === 'required',
+    // 注意：如果 host 是 IP 而证书 CN/SAN 是域名，
+    // 需在 server.options 里显式指定 servername，例如：
+    //   options: { servername: 'broker.internal' }
+  };
 
-    const connectionId = `${backendId}-${crypto.randomBytes(16).toString('hex')}`;
-    connections.set(connectionId, {
-        backendId,
-        entry,
-        subs: new Set(),
-    });
+  if (server.caFile) opts.ca = fs.readFileSync(server.caFile);
 
-    console.log(
-        '[MqttProxy] createNewConnection',
-        { backendId, connectionId, refCount: entry.refCount }
-    );
-    return connectionId;
+  if (server.crt) {
+    const pem = fs.readFileSync(server.crt);
+    opts.cert = pem;
+    // 文件名 .crt.key.pem 表示证书和私钥合并在一个 pem 里
+    if (pem.includes('PRIVATE KEY')) opts.key = pem;
+  }
+  if (server.keyFile) opts.key = fs.readFileSync(server.keyFile);
+
+  if (server.options && typeof server.options === 'object') {
+    Object.assign(opts, server.options);
+  }
+
+  // ★ 方案 B：链校验保留，仅跳过主机名（IP/SAN）校验
+  //   适用场景：Tailscale / 私有网段，网络层身份已确认，
+  //   但 broker 证书 SAN 是 127.0.0.1 或别的名字，与连接地址不一致。
+  if (server.verify === 'required') {
+    opts.rejectUnauthorized = true;                 // 链校验继续生效
+    opts.checkServerIdentity = () => undefined;     // 只跳过主机名比对
+  } else if (server.verify === 'none') {
+    opts.rejectUnauthorized = false;                // 全部关闭（不推荐）
+  }
+
+  return opts;
+}
+
+function openBackendSocket(server) {
+  if (server.ssl) return tls.connect(buildTlsOptions(server));
+  return net.connect({ host: server.host, port: server.port });
 }
 
 // ============================================================
-// 释放连接：先把本连接持有的 topic 引用全部释放，
-// 再从后端连接池减引用（池内 refCount 归零后由空闲定时器回收）
+// 3. 创建连接：TCP/TLS 建链 + 双向透传
+// ============================================================
+function createNewConnection(backendId, ws) {
+  const backend = matchBackendById(backendId);
+  if (!backend) {
+    console.warn('[MqttProxy] createNewConnection backend not found:', backendId);
+    return null;
+  }
+
+  const server = Array.isArray(backend.servers) ? backend.servers[0] : null;
+  if (!server) {
+    console.warn('[MqttProxy] createNewConnection no server for backend:', backendId);
+    return null;
+  }
+
+  console.log(
+    '[MqttProxy] createNewConnection target:',
+    `${server.ssl ? 'tls' : 'tcp'}://${server.host}:${server.port}`
+  );
+
+  let socket;
+  try {
+    socket = openBackendSocket(server);
+  } catch (e) {
+    console.error('[MqttProxy] openBackendSocket failed:', e.message);
+    return null;
+  }
+  socket.setNoDelay(true);
+
+  const connectionId = `${backendId}-${crypto.randomBytes(32).toString('hex')}`;
+  const conn = {
+    backendId,
+    entry: { socket, server },
+    wss: ws,
+    subs: new Set(),
+  };
+  connections.set(connectionId, conn);
+
+  // ---------- 后端 -> WebSocket ----------
+  socket.on('connect', () => {
+    console.log(`[MqttProxy] backend tcp connected: ${server.host}:${server.port} (${backendId})`);
+  });
+  socket.on('secureConnect', () => {
+    console.log(`[MqttProxy] backend tls handshake ok (${backendId})`);
+  });
+  socket.on('data', (chunk) => {
+    if (ws && ws.readyState === 1 /* OPEN */) {
+      try { ws.send(chunk, { binary: true }); }
+      catch (e) { console.error('[MqttProxy] ws.send error:', e.message); }
+    }
+  });
+  socket.on('error', (e) => {
+    console.error(`[MqttProxy] backend socket error (${backendId}):`, e.message);
+  });
+  socket.on('close', (hadError) => {
+    console.warn(`[MqttProxy] backend socket closed (${backendId}), hadError=${hadError}`);
+    if (connections.get(connectionId) === conn) releaseConnection(connectionId);
+  });
+
+  // ---------- WebSocket -> 后端（简单透传） ----------
+  if (ws && typeof ws.on === 'function' && !ws.__mqttProxyBound) {
+    ws.__mqttProxyBound = true;
+
+    ws.on('message', (data) => {
+      const buf = Buffer.isBuffer(data)
+        ? data
+        : data instanceof ArrayBuffer
+          ? Buffer.from(data)
+          : Buffer.from(data);
+      if (!socket.destroyed) socket.write(buf);
+    });
+
+    ws.on('close', () => releaseConnection(connectionId));
+    ws.on('error', (e) => console.error('[MqttProxy] ws error:', e.message));
+  }
+
+  return connectionId;
+}
+
+// ============================================================
+// 4. 释放连接
 // ============================================================
 function releaseConnection(connectionId) {
-    const conn = connections.get(connectionId);
-    if (!conn) {
-        console.warn('[MqttProxy] releaseConnection unknown:', connectionId);
-        return;
-    }
+  const conn = connections.get(connectionId);
+  if (!conn) return;
+  connections.delete(connectionId);
 
-    for (const sub of conn.subs) {
-        releaseTopic(conn.entry, conn.backendId, sub);
-    }
-    conn.subs.clear();
+  const socket = conn.entry?.socket;
+  if (socket && !socket.destroyed) {
+    try { socket.end(); } catch { /* ignore */ }
+    try { socket.destroy(); } catch { /* ignore */ }
+  }
+  conn.subs?.clear();
 
-    releaseBackend(conn.backendId);
-    connections.delete(connectionId);
-
-    console.log(
-        '[MqttProxy] releaseConnection',
-        { connectionId, refCountLeft: conn.entry.refCount }
-    );
+  console.log('[MqttProxy] releaseConnection', { connectionId });
 }
 
 // ============================================================
-// 转发：把一条消息 publish 到后端 MQTT（纯转发，不做其他任何事）
-//   - 只校验 connection 归属和 message 结构
-//   - 成功后立即返回 true，不等 publish 回调（fire-and-forget）
-//   - publish 失败只打日志，不回传（失败由上层 MQTT 的 QoS/回调兜底）
+// 5. 手动转发（可选）
+//    如果不用自动透传（第 3 步里的 ws.on('message')），
+//    外部可以调用这个函数把字节写给后端
 // ============================================================
 function relayMessageToBackend(backendId, connectionId, message) {
-    const conn = connections.get(connectionId);
-    if (!conn) {
-        console.warn('[MqttProxy] relay: unknown connectionId', connectionId);
-        return false;
-    }
-    if (conn.backendId !== backendId) {
-        console.warn('[MqttProxy] relay: backend mismatch', { backendId, actual: conn.backendId });
-        return false;
-    }
-    if (!message || typeof message.topic !== 'string' || message.topic.length === 0) {
-        console.warn('[MqttProxy] relay: invalid message');
-        return false;
-    }
-    if (!conn.entry.client.connected) {
-        console.warn('[MqttProxy] relay: client not connected', backendId);
-        return false;
-    }
+  console.log('[MqttProxy] relayMessageToBackend message:=<', message, '>');
+  const conn = connections.get(connectionId);
+  if (!conn) { console.warn('[MqttProxy] relay: unknown connectionId', connectionId); return false; }
+  if (conn.backendId !== backendId) { console.warn('[MqttProxy] relay: backend mismatch'); return false; }
 
-    const payload = message.payload ?? '';
-    const options = message.options ?? { qos: 0 };
+  const socket = conn.entry?.socket;
+  if (!socket || socket.destroyed) { console.warn('[MqttProxy] relay: socket not ready'); return false; }
 
-    try {
-        conn.entry.client.publish(message.topic, payload, options, (err) => {
-            if (err) {
-                console.error(
-                    `[MqttProxy] publish "${message.topic}" error:`,
-                    err.message
-                );
-            }
-        });
-        return true;
-    } catch (e) {
-        console.error('[MqttProxy] publish throw:', e?.message);
-        return false;
-    }
-}
-
-function getBackendClient(backendId) {
-    console.log('[MqttProxy] creating connection to backend:=<',backendId,'>');
-    const existing = pools.get(backendId);
-    if (existing) {
-        existing.refCount++;
-        if (existing.closeTimer) {
-            clearTimeout(existing.closeTimer);
-            existing.closeTimer = null;
-        }
-        return existing;
-    }
-
-    const backEnd = matchBackendById(backendId);
-    if (!backEnd) return null;
-
-    const client = mqtt.connect(backEnd.url, backEnd.options);
-
-    const entry = {
-        client,
-        refCount: 1,
-        closeTimer: null,
-        subscribers: new Set(),
-    };
-    pools.set(backendId, entry);
-
-    client.on('connect', () => {
-        console.log(`[MQTT] ${backendId} connected`);
-        for (const sub of entry.subscribers) {
-            client.subscribe(sub.topic, (err) => {
-                if (err) {
-                    console.error(
-                        `[MQTT] ${backendId} re-subscribe "${sub.topic}" error:`,
-                        err.message
-                    );
-                }
-            });
-        }
-    });
-    client.on('reconnect', () => console.log(`[MQTT] ${backendId} reconnecting...`));
-    client.on('error', (err) => console.error(`[MQTT] ${backendId} error:`, err.message));
-    client.on('close', () => console.log(`[MQTT] ${backendId} closed`));
-
-    client.on('message', (msgTopic, payload) => {
-        const text = payload.toString();
-        for (const sub of entry.subscribers) {
-            if (sub.ws.readyState !== WebSocket.OPEN) continue;
-            if (!mqttMatch(sub.topic, msgTopic)) continue;
-            sub.ws.send(JSON.stringify({
-                backend: backendId,
-                topic: msgTopic,
-                payload: text,
-            }));
-        }
-    });
-
-    return entry;
-}
-
-function releaseBackend(backendId) {
-    const entry = pools.get(backendId);
-    if (!entry) return;
-    entry.refCount = Math.max(0, entry.refCount - 1);
-    if (entry.refCount > 0 || entry.closeTimer) return;
-
-    entry.closeTimer = setTimeout(() => {
-        const e = pools.get(backendId);
-        if (e !== entry || e.refCount > 0) return;
-        e.client.end(true);
-        pools.delete(backendId);
-        console.log(`[MQTT] ${backendId} pool removed (idle)`);
-    }, IDLE_TIMEOUT_MS);
+  const payload = message?.payload ?? message;
+  const buf = Buffer.isBuffer(payload) ? payload : Buffer.from(payload ?? '');
+  try { return socket.write(buf); }
+  catch (e) { console.error('[MqttProxy] relay write error:', e?.message); return false; }
 }
 
 // ============================================================
-// 7. topic 引用计数
+// 6. 清理所有连接
 // ============================================================
-function acquireTopic(entry, backendId, ws, topic) {
-    const key = `${backendId}\u0000${topic}`;
-    const n = topicRefs.get(key) ?? 0;
-    topicRefs.set(key, n + 1);
-
-    const sub = { ws, topic };
-    entry.subscribers.add(sub);
-
-    if (n === 0) {
-        entry.client.subscribe(topic, (err) => {
-            if (err) console.error(
-                `[MQTT] ${backendId} subscribe "${topic}" error:`,
-                err.message
-            );
-        });
-    }
-    return sub;
+function destoryWorld() {
+  console.log('[MqttProxy] destoryWorld: clearing all connections...');
+  for (const id of [...connections.keys()]) releaseConnection(id);
 }
 
-function releaseTopic(entry, backendId, sub) {
-    if (shuttingDown) return;
-    entry.subscribers.delete(sub);
-
-    const key = `${backendId}\u0000${sub.topic}`;
-    const n = (topicRefs.get(key) ?? 1) - 1;
-    if (n <= 0) {
-        topicRefs.delete(key);
-        try {
-            entry.client.unsubscribe(sub.topic, () => {});
-        } catch { /* client 可能已 end */ }
-    } else {
-        topicRefs.set(key, n);
-    }
-}
-
-// ============================================================
-// 8. MQTT 通配符匹配
-// ============================================================
-function mqttMatch(filter, topic) {
-    if (filter === topic) return true;
-    const f = filter.split('/');
-    const t = topic.split('/');
-    for (let i = 0; i < f.length; i++) {
-        if (f[i] === '#') return true;
-        if (t[i] === undefined) return false;
-        if (f[i] === '+') continue;
-        if (f[i] !== t[i]) return false;
-    }
-    return f.length === t.length;
-}
-
-export { createNewConnection,  releaseConnection, relayMessageToBackend };
+export { createNewConnection, releaseConnection, relayMessageToBackend, destoryWorld };

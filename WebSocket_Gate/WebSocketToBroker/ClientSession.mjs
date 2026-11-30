@@ -1,7 +1,7 @@
 // multi-bridge-server.js
 
 import {parseMqttAuthFromProtocol,verifyMqttAuth,calculateMqttBackendId} from './CertAuth.mjs';
-import {createNewConnection, releaseConnection, relayMessageToBackend} from './MqttProxy.mjs';
+import {createNewConnection, releaseConnection, relayMessageToBackend, destoryWorld} from './MqttProxy.mjs';
 
 
 // ============================================================
@@ -64,7 +64,7 @@ const handleConnection = (ws, req) => {
     ws.on('message', (data) => {
         const text = Buffer.isBuffer(data) ? data.toString() : String(data);
         console.log('[ClientSession] handleConnection text:=<', text, '>');
-        const isRelaySuccess = relayMessageToBackend(backendId, req.mqttConnectId, text);
+        const isRelaySuccess = relayMessageToBackend(backendId, req.mqttConnectId, data);
         if (!isRelaySuccess) {
             console.error('[ClientSession] handleConnection relayMessageToBackend failed');
             ws.close(4004, 'Failed to relay message to backend');
@@ -84,13 +84,7 @@ const handleConnection = (ws, req) => {
 
 const clearAllConnection = () => {
     console.log('[ClientSession] clearing all connections...');
-    for (const [id, entry] of pools) {
-        if (entry.closeTimer) clearTimeout(entry.closeTimer);
-        entry.client.end(true);
-        console.log(`[MQTT] ${id} closed`);
-    }
-    pools.clear();
-    topicRefs.clear();    
+    destoryWorld();  
 };
 
 export { handleProtocols, handleVerifyClient, handleConnection, clearAllConnection };
