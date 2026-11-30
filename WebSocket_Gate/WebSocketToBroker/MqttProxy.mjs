@@ -136,24 +136,6 @@ function createNewConnection(backendId, ws) {
     console.warn(`[MqttProxy] backend socket closed (${backendId}), hadError=${hadError}`);
     if (connections.get(connectionId) === conn) releaseConnection(connectionId);
   });
-
-  // ---------- WebSocket -> 后端（简单透传） ----------
-  if (ws && typeof ws.on === 'function' && !ws.__mqttProxyBound) {
-    ws.__mqttProxyBound = true;
-
-    ws.on('message', (data) => {
-      const buf = Buffer.isBuffer(data)
-        ? data
-        : data instanceof ArrayBuffer
-          ? Buffer.from(data)
-          : Buffer.from(data);
-      if (!socket.destroyed) socket.write(buf);
-    });
-
-    ws.on('close', () => releaseConnection(connectionId));
-    ws.on('error', (e) => console.error('[MqttProxy] ws error:', e.message));
-  }
-
   return connectionId;
 }
 
