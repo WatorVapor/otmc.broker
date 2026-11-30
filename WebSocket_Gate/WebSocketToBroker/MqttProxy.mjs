@@ -3,6 +3,37 @@ import mqtt from 'mqtt';
 import { matchBackendById } from './MqttBackEnd.mjs';
 import crypto from 'crypto';
 
+import { parser, generate } from 'mqtt-packet';
+
+/**
+ * 创建基于 mqtt-packet 的边界解析器
+ * @param {(packet: object, raw: Buffer) => void} onPacket 每收满一个完整报文时回调
+ * @param {object} [opts]
+ * @param {number} [opts.protocolVersion=4] 4=MQTT 3.1.1, 5=MQTT 5.0
+ * @returns {{ feed: (chunk: Buffer) => void, reset: () => void, parser: object }}
+ */
+export function createPacketBoundaryParser(onPacket, { protocolVersion = 4 } = {}) {
+  const p = parser({ protocolVersion });
+
+  p.on('packet', (packet) => {
+    // packet 是结构化的完整 MQTT 报文对象
+    // raw 是它重新编码后的 Buffer（如需原始字节可自行维护映射）
+    const raw = generate(packet);
+    onPacket(packet, raw);
+  });
+
+  p.on('error', (err) => {
+    // 剩余长度非法 / 未知报文类型 / 报文过大等
+    throw err;
+  });
+
+  return {
+    feed(chunk) { p.parse(chunk); },
+    reset() { /* mqtt-packet 不暴露 reset，需重建 parser */ },
+    parser: p,
+  };
+}
+
 // ============================================================
 // 6. MQTT 连接池
 // ============================================================
