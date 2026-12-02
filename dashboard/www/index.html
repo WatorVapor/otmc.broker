@@ -330,7 +330,7 @@
 
                                     <div class="layer-block">
                                         <div class="layer-title">
-                                            协议层 · MQTT
+                                            协议层 · MQTT 5
                                             <span class="badge">clientId / 凭据</span>
                                         </div>
 
@@ -358,6 +358,14 @@
                                                 </a-form-item>
                                             </a-col>
                                         </a-row>
+                                        <a-form-item label="会话过期时间（秒，0 = 断开即清除）">
+                                            <a-input-number
+                                                v-model:value="connectForm.sessionExpiryInterval"
+                                                :min="0"
+                                                :max="86400"
+                                                style="width: 100%;"
+                                            ></a-input-number>
+                                        </a-form-item>
                                     </div>
 
                                 </a-form>
@@ -786,6 +794,8 @@
                     password: '',
                     subTopic: 'iot/demo/sensor/data',
                     pubTopic: 'iot/demo/sensor/control',
+                    // ★ 新增：MQTT 5 会话过期时间（秒），0 = 断开即清除会话
+                    sessionExpiryInterval: 0,
                 });
 
                 const wsConfig = reactive({
@@ -959,14 +969,21 @@
                 };
 
                 /* =========================================================
-                 * 协议层：MQTT 选项
+                 * 协议层：MQTT 5 选项
                  * ========================================================= */
                 const buildMqttOptions = () => {
                     const options = {
-                        clean: true,
+                        protocolVersion: 5,          // ★ 启用 MQTT 5.0（默认 4 = MQTT 3.1.1）
+                        clean: connectForm.sessionExpiryInterval === 0, // 0 秒会话 = cleanStart；否则持久会话
                         connectTimeout: 8000,
-                        reconnectPeriod: 0,   // ★ 禁用 mqtt.js 内置自动重连，改由我们调度
+                        reconnectPeriod: 0,          // 禁用 mqtt.js 内置自动重连，由我们调度
                         clientId: connectForm.clientId,
+                        properties: {
+                            // MQTT 5 会话过期时间（秒）。0 表示断开后立即清除会话
+                            sessionExpiryInterval: Number(connectForm.sessionExpiryInterval) || 0,
+                            // 客户端愿意同时接收的 QoS 1/2 消息数
+                            receiveMaximum: 100,
+                        },
                     };
                     if (connectForm.username) options.username = connectForm.username;
                     if (connectForm.password) options.password = connectForm.password;
@@ -1158,7 +1175,7 @@
                         },
                     };
 
-                    addLog('info', `正在连接 ${secure ? 'WSS' : 'WS'} 端点 ${wsUrl} …`);
+                    addLog('info', `正在连接 ${secure ? 'WSS' : 'WS'} 端点 ${wsUrl} …（MQTT ${mqttPart.protocolVersion}）`);
                     addLog('info', `createWebsocket 将发送 ${protocols.length} 个子协议：` +
                         protocols.map(p => p.length > 40 ? p.slice(0, 20) + '…' + p.slice(-8) : p).join(', '));
                     console.log('connectMQTT::options:=<', options, '>');
@@ -1166,7 +1183,7 @@
                     const client = mqtt.connect(wsUrl, options);
                     mqttClient = client;
 
-                    client.on('connect', () => {
+                    client.on('connect', (connack) => {
                         if (mqttClient !== client) return;
                         connected.value = true;
                         connecting.value = false;
@@ -1177,12 +1194,30 @@
                             if (stream && stream.protocol) negotiated = stream.protocol;
                         } catch (e) { /* ignore */ }
 
-                        addLog('info', `MQTT 连接成功（${secure ? 'WSS' : 'WS'}）`
+                        // MQTT 5 的 CONNACK 会携带 reasonCode 和 properties
+                        const reasonCode = connack && connack.reasonCode !== undefined ? connack.reasonCode : '—';
+                        addLog('info', `MQTT 5 连接成功（${secure ? 'WSS' : 'WS'}）`
+                            + `，CONNACK reasonCode=${reasonCode}`
                             + (negotiated ? `，协商子协议: ${negotiated}` : ''));
 
-                        client.subscribe(connectForm.subTopic, { qos: 0 }, (err) => {
-                            if (err) addLog('err', `订阅失败: ${err.message}`);
-                            else addLog('info', `已订阅 Topic: ${connectForm.subTopic}`);
+                        if (connack && connack.properties) {
+                            const props = connack.properties;
+                            if (props.assignedClientIdentifier) addLog('info', `Broker 分配 ClientID: ${props.assignedClientIdentifier}`);
+                            if (props.serverKeepAlive !== undefined) addLog('info', `Broker 指定 KeepAlive: ${props.serverKeepAlive}s`);
+                            if (props.maximumQoS !== undefined) addLog('info', `Broker 支持的最大 QoS: ${props.maximumQoS}`);
+                            if (props.sessionExpiryInterval !== undefined) addLog('info', `会话过期: ${props.sessionExpiryInterval}s`);
+                        }
+
+                        client.subscribe(connectForm.subTopic, { qos: 0 }, (err, granted) => {
+                            if (err) {
+                                addLog('err', `订阅失败: ${err.message}`);
+                            } else {
+                                // MQTT 5 的 SUBACK 里 granted[i].qos 可能是 Reason Code（>= 128 表示失败）
+                                const reasons = Array.isArray(granted)
+                                    ? granted.map(g => `${g.topic}:${g.qos}`).join(', ')
+                                    : '';
+                                addLog('info', `已订阅 Topic: ${connectForm.subTopic}${reasons ? `（${reasons}）` : ''}`);
+                            }
                         });
                     });
 
@@ -1201,15 +1236,26 @@
 
                     client.on('error', (err) => {
                         if (mqttClient !== client) return;
-                        addLog('err', `MQTT 错误: ${err.message}`);
+                        // MQTT 5 的错误对象可能带 code / reasonCode
+                        const extra = err && err.code !== undefined ? ` (code=${err.code})` : '';
+                        addLog('err', `MQTT 错误: ${err.message}${extra}`);
                         // 由 close 事件统一调度重连
                     });
 
-                    client.on('message', (topic, payload) => {
+                    client.on('message', (topic, payload, packet) => {
                         let text;
                         try { text = payload.toString(); }
                         catch (e) { text = '[无法解析的 payload]'; }
-                        addLog('recv', `[${topic}] ${text}`);
+
+                        // MQTT 5 的 PUBLISH 报文可带 userProperties
+                        let userProps = '';
+                        if (packet && packet.properties && packet.properties.userProperties) {
+                            const ups = packet.properties.userProperties;
+                            const list = Object.keys(ups).map(k => `${k}=${ups[k]}`);
+                            if (list.length) userProps = ` {${list.join(',')}}`;
+                        }
+                        addLog('recv', `[${topic}]${userProps} ${text}`);
+
                         try {
                             const data = JSON.parse(text);
                             handleSensorData(topic, data);
@@ -1299,7 +1345,15 @@
                         return;
                     }
                     const topic = connectForm.pubTopic;
-                    mqttClient.publish(topic, pubMessage.value, { qos: 0 }, (err) => {
+                    // MQTT 5 的 publish 支持 properties，这里加上 userProperties 便于后端识别
+                    mqttClient.publish(topic, pubMessage.value, {
+                        qos: 0,
+                        properties: {
+                            userProperties: { source: 'iot-dashboard' },
+                            payloadFormatIndicator: true,
+                            contentType: 'application/json',
+                        },
+                    }, (err) => {
                         if (err) addLog('err', `发布失败: ${err.message}`);
                         else addLog('send', `[${topic}] ${pubMessage.value}`);
                     });

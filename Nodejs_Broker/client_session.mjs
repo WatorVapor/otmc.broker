@@ -62,10 +62,14 @@ class ClientSession {
   }
 
   delete(clientId) {
-    this.internal.collect.removeClient(clientId);
-    this.internal.collect.removeChallenge(clientId);
-    this.internal.acl.removeAcl(clientId);
-    this.internal.topics.removeClient(clientId);
+    try {
+      this.internal.collect.removeClient(clientId);
+      this.internal.collect.removeChallenge(clientId);
+      this.internal.acl.removeAcl(clientId);
+      this.internal.topics.removeClient(clientId);
+    } catch (error) {
+      console.error(`删除客户端 ${clientId} 时出错:`, error); 
+    }
   }
 }
 
