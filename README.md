@@ -47,7 +47,7 @@ published container ports.
 | `ValKey-Cluster/` | Three host-specific Valkey deployments for discovery and pub/sub | Active |
 | `dashboard/` | Static browser UI on `:10443` plus the OpenSSL signing API | Active |
 | `CXX_Broker/` | C++26/`async_mqtt` prototype | Prototype, not in compose |
-| `ProxyWSS/` | WebSocket-to-MQTT bridge prototype | Prototype, not runnable as-is |
+| `WebSocket_Gate/` | WebSocket-to-MQTT bridge prototype | Prototype, not runnable as-is |
 | `test/client_mtls/` | End-to-end reference MQTT client | Reference |
 
 ## Repository layout
@@ -60,7 +60,7 @@ ValKey-Cluster/                Per-host Valkey TLS cluster deployments
 dashboard/                     nginx + static www + SpaceService
 test/client_mtls/              mTLS MQTT reference client
 CXX_Broker/                    C++26 prototype
-ProxyWSS/                      WebSocket bridge prototype
+WebSocket_Gate/                WebSocket bridge prototype
 docker-compose.yml             Core ingress stack
 AGENTS.md                      Operational notes for coding agents
 ```
