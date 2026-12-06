@@ -124,6 +124,7 @@ function createNewConnection(backendId, ws) {
     console.log(`[MqttProxy] backend tls handshake ok (${backendId})`);
   });
   socket.on('data', (chunk) => {
+    console.log(`[MqttProxy] backend -> ws (${backendId}):`, chunk.length, 'bytes');
     if (ws && ws.readyState === 1 /* OPEN */) {
       try { ws.send(chunk, { binary: true }); }
       catch (e) { console.error('[MqttProxy] ws.send error:', e.message); }
@@ -171,10 +172,12 @@ function relayMessageToBackend(backendId, connectionId, message) {
   const socket = conn.entry?.socket;
   if (!socket || socket.destroyed) { console.warn('[MqttProxy] relay: socket not ready'); return false; }
 
-  const payload = message?.payload ?? message;
-  const buf = Buffer.isBuffer(payload) ? payload : Buffer.from(payload ?? '');
-  try { return socket.write(buf); }
-  catch (e) { console.error('[MqttProxy] relay write error:', e?.message); return false; }
+  try { 
+    return socket.write(message);
+  }
+  catch (e) { 
+    console.error('[MqttProxy] relay write error:', e?.message); return false; 
+  }
 }
 
 // ============================================================

@@ -115,6 +115,18 @@
         .ws-preview .muted { color: #8c8c8c; }
         .ws-preview .err-text { color: #cf1322; }
 
+        .auth-preview {
+            font-size: 12px; color: #595959;
+            background: #f0f5ff; border: 1px solid #adc6ff;
+            border-radius: 6px; padding: 8px 10px; margin-bottom: 12px;
+            word-break: break-all; line-height: 1.7;
+        }
+        .auth-preview code {
+            background: #fff; border: 1px solid #d9d9d9; border-radius: 3px;
+            padding: 0 4px; font-family: 'Consolas', monospace; color: #1d39c4;
+            margin-right: 4px;
+        }
+
         .cert-status-list { list-style: none; margin: 0; padding: 0; }
         .cert-status-item {
             display: flex; align-items: center; gap: 8px;
@@ -165,6 +177,7 @@
             .ant-btn-sm { min-height: 30px; padding: 0 10px; }
             .layer-block { padding: 10px 10px 0; }
             .ws-preview { font-size: 11px; }
+            .auth-preview { font-size: 11px; }
             .cert-status-item .label { min-width: 80px; font-size: 12px; }
             .cert-status-item .subject { font-size: 11px; }
         }
@@ -331,7 +344,7 @@
                                     <div class="layer-block">
                                         <div class="layer-title">
                                             协议层 · MQTT 5
-                                            <span class="badge">clientId / 凭据</span>
+                                            <span class="badge">clientId / 凭据 / Enhanced Auth</span>
                                         </div>
 
                                         <a-row :gutter="12">
@@ -366,6 +379,32 @@
                                                 style="width: 100%;"
                                             ></a-input-number>
                                         </a-form-item>
+
+                                        <!-- ★ 新增：AUTH 挑战-响应认证开关 -->
+                                        <a-form-item label="启用 MQTT 5 AUTH 挑战-响应（Enhanced Authentication）">
+                                            <a-switch v-model:checked="wsConfig.enableHandleAuth" />
+                                        </a-form-item>
+
+                                        <div class="auth-preview" v-if="wsConfig.enableHandleAuth">
+                                            <div>
+                                                ✅ CONNECT 将携带
+                                                <code>authenticationMethod=certchain</code>
+                                                与 <code>authenticationData=&lt;证书链 PEM&gt;</code>
+                                                （叶子 + 2 级 CA + 1 级 CA）。
+                                            </div>
+                                            <div>
+                                                Broker 回 <code>AUTH (reasonCode=0x18)</code> 挑战时，
+                                                用叶子私钥执行 <code>ECDSA / SHA-256</code> 签名，
+                                                回传 <code>{ type:'client_auth', challenges:[{ data, signature, algorithm:'SHA256', keyAddress }], cert }</code>。
+                                            </div>
+                                            <div class="muted" style="margin-top:4px;">
+                                                签名采用 DER 编码（与 Node.js 端 <code>crypto.createSign('SHA256')</code> 输出一致）；
+                                                <code>keyAddress = base58(SHA-256(SPKI DER))</code>。
+                                            </div>
+                                        </div>
+                                        <div class="auth-preview" v-else style="background:#fafafa; border-color:#e8e8e8; color:#8c8c8c;">
+                                            未启用 MQTT 5 AUTH 挑战-响应认证（如需 mTLS Enhanced Authentication 请打开开关）。
+                                        </div>
                                     </div>
 
                                 </a-form>
@@ -626,6 +665,222 @@
                 .replace(/=+$/, '');
         }
 
+        function bytesToBase64(bytes) {
+            let binary = '';
+            const CHUNK = 0x8000;
+            for (let i = 0; i < bytes.length; i += CHUNK) {
+                binary += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
+            }
+            return btoa(binary);
+        }
+
+        /* base58（Bitcoin alphabet，与 npm bs58 一致） */
+        const BS58_ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+        function bytesToBase58(bytes) {
+            const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+            if (!u8.length) return '';
+            let zeros = 0;
+            while (zeros < u8.length && u8[zeros] === 0) zeros++;
+            const digits = []; // little-endian base58 digits
+            for (let i = zeros; i < u8.length; i++) {
+                let carry = u8[i];
+                for (let j = 0; j < digits.length; j++) {
+                    carry += digits[j] << 8;
+                    digits[j] = carry % 58;
+                    carry = (carry / 58) | 0;
+                }
+                while (carry > 0) {
+                    digits.push(carry % 58);
+                    carry = (carry / 58) | 0;
+                }
+            }
+            let result = BS58_ALPHABET[0].repeat(zeros);
+            for (let i = digits.length - 1; i >= 0; i--) result += BS58_ALPHABET[digits[i]];
+            return result;
+        }
+
+        /* Web Crypto 的 ECDSA 签名是 raw (r||s)，Node.js crypto.createSign 输出 DER */
+        function rawEcdsaToDer(raw) {
+            if (!raw || !raw.length) return raw;
+            if (raw[0] === 0x30) return raw; // 已是 DER
+            const half = raw.length >>> 1;
+            const encInt = (bytes) => {
+                let i = 0;
+                while (i < bytes.length - 1 && bytes[i] === 0) i++;
+                const v = Array.from(bytes.slice(i));
+                if (v[0] & 0x80) v.unshift(0);
+                return v;
+            };
+            const r = encInt(raw.slice(0, half));
+            const s = encInt(raw.slice(half));
+            const contentLen = 2 + r.length + 2 + s.length;
+            if (contentLen < 128) {
+                return new Uint8Array([0x30, contentLen, 0x02, r.length, ...r, 0x02, s.length, ...s]);
+            }
+            const lenBytes = [];
+            let len = contentLen;
+            while (len > 0) { lenBytes.unshift(len & 0xff); len >>>= 8; }
+            return new Uint8Array([
+                0x30, 0x80 | lenBytes.length, ...lenBytes,
+                0x02, r.length, ...r, 0x02, s.length, ...s,
+            ]);
+        }
+
+        /* 从 X.509 证书 PEM 中提取 SubjectPublicKeyInfo (SPKI) DER */
+        function extractSpkiDer(certPem) {
+            const der = pemToDerBytes(certPem);
+            function readTLV(b, o) {
+                const start = o;
+                const tag = b[o++];
+                let len = b[o++];
+                if (len & 0x80) {
+                    const n = len & 0x7f;
+                    len = 0;
+                    for (let i = 0; i < n; i++) len = (len << 8) | b[o++];
+                }
+                return { tag, valueStart: o, valueEnd: o + len, rawStart: start, rawEnd: o + len };
+            }
+            const cert = readTLV(der, 0);
+            const tbs  = readTLV(der, cert.valueStart);
+            let o = tbs.valueStart;
+            if (der[o] === 0xa0) o = readTLV(der, o).rawEnd; // [0] version
+            o = readTLV(der, o).rawEnd; // serialNumber
+            o = readTLV(der, o).rawEnd; // signature AlgorithmIdentifier
+            o = readTLV(der, o).rawEnd; // issuer
+            o = readTLV(der, o).rawEnd; // validity
+            o = readTLV(der, o).rawEnd; // subject
+            const spki = readTLV(der, o); // subjectPublicKeyInfo
+            return der.slice(spki.rawStart, spki.rawEnd);
+        }
+
+        /* keyAddress = base58(SHA-256(SPKI DER))，与 Node.js 端一致 */
+        async function computeKeyAddressFromCert(certPem) {
+            const spki = extractSpkiDer(certPem);
+            const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', spki));
+            return bytesToBase58(digest);
+        }
+
+        /* 把字符串转成 mqtt-packet 可写入的二进制对象
+         * 浏览器里没有 Buffer 时，用 Uint8Array + copy shim 兼容 mqtt-packet 的 .copy(target, offset) 写入 */
+        function toMqttBinary(str) {
+            if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
+                try { return Buffer.from(str, 'utf8'); } catch (e) { /* fallthrough */ }
+            }
+            const u8 = new TextEncoder().encode(str);
+            if (typeof u8.copy !== 'function') {
+                Object.defineProperty(u8, 'copy', {
+                    value(target, targetStart = 0) { target.set(this, targetStart); },
+                    enumerable: false,
+                });
+            }
+            return u8;
+        }
+
+        /* AUTH packet 上的 authenticationData 可能是 Buffer / Uint8Array / string */
+        function bytesToStr(b) {
+            if (b == null) return '';
+            if (typeof b === 'string') return b;
+            const u8 = b instanceof Uint8Array ? b : new Uint8Array(b);
+            return new TextDecoder().decode(u8);
+        }
+
+        /* =========================================================
+         * 从 IndexedDB 装载客户端证书链（叶子 + 2 级 CA + 1 级 CA）
+         * ========================================================= */
+        async function loadCertBundle() {
+            const [leafRes, interRes, topRes] = await Promise.all([
+                dbGetWithFallback(CERT_KEYS.leaf),
+                dbGetWithFallback(CERT_KEYS.inter),
+                dbGetWithFallback(CERT_KEYS.top),
+            ]);
+            const leaf  = leafRes.record;
+            const inter = interRes.record;
+            const top   = topRes.record;
+
+            if (!leaf || !leaf.privateKey) throw new Error('未找到叶子证书私钥');
+            if (!leaf.certPem)             throw new Error('叶子证书尚未签发');
+
+            const parts = [leaf.certPem.trim()];
+            if (inter && inter.certPem) parts.push(inter.certPem.trim());
+            if (top   && top.certPem)   parts.push(top.certPem.trim());
+
+            return {
+                leafPrivateKey: leaf.privateKey,
+                leafCertPem: leaf.certPem,
+                chainPem: parts.join('\n') + '\n',
+                chainPartCount: parts.length,
+            };
+        }
+
+        /* =========================================================
+         * 安装 MQTT 5 AUTH 挑战-响应处理器（对应 Node.js 的 handleAuth）
+         * ========================================================= */
+        function installHandleAuth(client, bundle, addLog) {
+            client.handleAuth = (packet, callback) => {
+                (async () => {
+                    try {
+                        const challengeBytes = packet && packet.properties
+                            ? packet.properties.authenticationData
+                            : null;
+                        if (!challengeBytes) {
+                            addLog('err', 'handleAuth: AUTH 报文中缺少挑战数据');
+                            return callback(new Error('Missing challenge data'));
+                        }
+
+                        const challengeStr = bytesToStr(challengeBytes);
+                        const challengeMsg = {
+                            challenge: challengeStr,
+                            timeStamp: new Date().toISOString(),
+                        };
+                        addLog('info', `handleAuth: 收到挑战 "${challengeStr.slice(0, 48)}${challengeStr.length > 48 ? '…' : ''}"`);
+
+                        // 与 Node.js 端一致：JSON.stringify(challengeMsg) 用 SHA-256 签名
+                        const payloadBytes = new TextEncoder().encode(JSON.stringify(challengeMsg));
+                        const rawSig = new Uint8Array(
+                            await crypto.subtle.sign(
+                                { name: 'ECDSA', hash: 'SHA-256' },
+                                bundle.leafPrivateKey,
+                                payloadBytes
+                            )
+                        );
+                        // Node.js crypto.createSign 输出 DER，这里转换后保持兼容
+                        const derSig = rawEcdsaToDer(rawSig);
+                        const signatureB64 = bytesToBase64(derSig);
+
+                        const keyAddress = await computeKeyAddressFromCert(bundle.leafCertPem);
+
+                        const challengedMsg = {
+                            type: 'client_auth',
+                            challenges: [{
+                                data: challengeMsg,
+                                signature: signatureB64,
+                                algorithm: 'SHA256',
+                                keyAddress,
+                            }],
+                            cert: bundle.chainPem,
+                        };
+
+                        addLog('info', `handleAuth: 已应答挑战，algorithm=SHA256，keyAddress=${keyAddress.slice(0, 14)}…`);
+
+                        callback(null, {
+                            cmd: 'auth',
+                            reasonCode: 0x18,
+                            properties: {
+                                authenticationMethod: 'certchain',
+                                authenticationData: toMqttBinary(JSON.stringify(challengedMsg)),
+                            },
+                        });
+                    } catch (e) {
+                        addLog('err', `handleAuth 失败: ${e && e.message ? e.message : e}`);
+                        callback(e);
+                    }
+                })();
+            };
+        }
+
+        /* =========================================================
+         * 解析证书 Subject（用于 UI 展示）
+         * ========================================================= */
         function quickSubjectFromPem(pem) {
             try {
                 const bin = atob(pem.replace(/-----[^-]+-----/g, '').replace(/\s+/g, ''));
@@ -697,7 +952,7 @@
         }
 
         /* =========================================================
-         * 组装认证令牌：证书链 + 数字签名 → base64url
+         * 组装认证令牌：证书链 + 数字签名 → base64url（Sec-WebSocket-Protocol 方式）
          * ========================================================= */
         async function buildAuthToken(clientId) {
             if (!window.crypto || !window.crypto.subtle) {
@@ -725,7 +980,6 @@
             if (!inter || !inter.certPem) warnings.push('缺少 2 级 CA 证书');
             if (!top   || !top.certPem)   warnings.push('缺少 1 级 CA 证书');
 
-            // 时间戳：改为 ISO 8601 字符串（UTC，带毫秒与 Z 后缀）
             const ts = new Date().toISOString();
             const payload = `${clientId}|${ts}`;
             const payloadBytes = new TextEncoder().encode(payload);
@@ -794,7 +1048,6 @@
                     password: '',
                     subTopic: 'iot/demo/sensor/data',
                     pubTopic: 'iot/demo/sensor/control',
-                    // ★ 新增：MQTT 5 会话过期时间（秒），0 = 断开即清除会话
                     sessionExpiryInterval: 0,
                 });
 
@@ -802,6 +1055,8 @@
                     extraQuery: '',
                     rejectUnauthorized: true,
                     appendCertsAsProtocols: true,
+                    // ★ 新增：MQTT 5 AUTH 挑战-响应
+                    enableHandleAuth: true,
                 });
 
                 const certStatus = reactive({
@@ -826,11 +1081,11 @@
                 /* =========================================================
                  * 签名有效期 + 自动重连调度
                  * ========================================================= */
-                const TOKEN_MAX_AGE_MS = 4 * 60 * 1000;   // 4 分钟
-                const RECONNECT_DELAY_MS = 4000;          // 4 秒重连间隔
+                const TOKEN_MAX_AGE_MS = 4 * 60 * 1000;
+                const RECONNECT_DELAY_MS = 4000;
 
-                let cachedProtocols = null;   // 上次生成的子协议列表
-                let lastSignAt = 0;           // 上次签名成功时间戳
+                let cachedProtocols = null;
+                let lastSignAt = 0;
                 let reconnectTimer = null;
                 let manualClose = false;
 
@@ -899,12 +1154,6 @@
                     return { url, secure: /^wss:\/\//i.test(url) };
                 };
 
-                /**
-                 * 构建完整的子协议列表。
-                 * 返回值中的 protocols 数组会同时用于：
-                 *   1) createWebsocket 中手动 new WebSocket(url, protocols)
-                 *   2) UI 上的字节数统计与日志展示
-                 */
                 const buildWsProtocols = async () => {
                     const protocols = ['mqtt'];
                     let totalBytes = 'mqtt'.length;
@@ -913,14 +1162,12 @@
                     try {
                         const auth = await buildAuthToken(connectForm.clientId);
 
-                        // 1) 认证令牌：auth.<base64url>
                         const authProto = 'auth.' + auth.tokenB64u;
                         protocols.push(authProto);
                         totalBytes += authProto.length;
                         lastTokenBytes.value = auth.tokenBytes;
                         signPreviewPayload.value = auth.payload;
 
-                        // 2) 证书链：leaf / 2nd-level CA / 1st-level CA 各自作为独立子协议
                         if (wsConfig.appendCertsAsProtocols && auth.chainB64uList && auth.chainB64uList.length) {
                             const labels = ['leaf', 'ca2', 'ca1'];
                             auth.chainB64uList.forEach((b64u, idx) => {
@@ -934,7 +1181,6 @@
                         lastCertProtocols.value = certProtocols;
                         lastProtocolBytes.value = totalBytes;
 
-                        // ★ 记录本次签名时间
                         lastSignAt = Date.now();
                         addLog('info', `签名完成于 ${dayjs(lastSignAt).format('HH:mm:ss')}（有效期 3 分钟）`);
 
@@ -955,7 +1201,6 @@
                             addLog('err', `证书链不完整：${auth.warnings.join('；')}`);
                         }
                     } catch (e) {
-                        // ★ 签名失败：视为无有效签名
                         lastSignAt = 0;
                         lastTokenBytes.value = 0;
                         lastCertProtocols.value = [];
@@ -969,22 +1214,27 @@
                 };
 
                 /* =========================================================
-                 * 协议层：MQTT 5 选项
+                 * 协议层：MQTT 5 选项（含 Enhanced Authentication）
                  * ========================================================= */
-                const buildMqttOptions = () => {
+                const buildMqttOptions = (certBundle) => {
                     const options = {
-                        protocolVersion: 5,          // ★ 启用 MQTT 5.0（默认 4 = MQTT 3.1.1）
-                        clean: connectForm.sessionExpiryInterval === 0, // 0 秒会话 = cleanStart；否则持久会话
+                        protocolVersion: 5,
+                        clean: connectForm.sessionExpiryInterval === 0,
                         connectTimeout: 8000,
-                        reconnectPeriod: 0,          // 禁用 mqtt.js 内置自动重连，由我们调度
+                        reconnectPeriod: 0,
                         clientId: connectForm.clientId,
                         properties: {
-                            // MQTT 5 会话过期时间（秒）。0 表示断开后立即清除会话
                             sessionExpiryInterval: Number(connectForm.sessionExpiryInterval) || 0,
-                            // 客户端愿意同时接收的 QoS 1/2 消息数
                             receiveMaximum: 100,
                         },
                     };
+
+                    // ★ Enhanced Authentication：CONNECT 携带 authenticationMethod / authenticationData
+                    if (wsConfig.enableHandleAuth && certBundle) {
+                        options.properties.authenticationMethod = 'certchain';
+                        options.properties.authenticationData = toMqttBinary(certBundle.chainPem);
+                    }
+
                     if (connectForm.username) options.username = connectForm.username;
                     if (connectForm.password) options.password = connectForm.password;
                     return options;
@@ -1110,7 +1360,7 @@
                 };
 
                 /* =========================================================
-                 * 自动重连调度（按签名年龄决定是否重签）
+                 * 自动重连调度
                  * ========================================================= */
                 const scheduleReconnect = () => {
                     if (manualClose || reconnectTimer) return;
@@ -1123,7 +1373,7 @@
                 };
 
                 /* =========================================================
-                 * 连接：createWebsocket 接管 WebSocket 创建
+                 * 连接
                  * ========================================================= */
                 const connectMQTT = async () => {
                     manualClose = false;
@@ -1140,7 +1390,6 @@
 
                     const { url: wsUrl, secure } = buildWsEndpoint();
 
-                    // ★ 按签名年龄决定：复用 or 重新签名
                     const tokenAge = lastSignAt ? Date.now() - lastSignAt : Infinity;
                     const tokenFresh = cachedProtocols && tokenAge <= TOKEN_MAX_AGE_MS;
 
@@ -1157,17 +1406,23 @@
                         protocols = await buildWsProtocols();
                         cachedProtocols = protocols;
 
-                        // 等待签名期间被手动断开，则不再连接
                         if (manualClose) { connecting.value = false; return; }
                     }
 
-                    const mqttPart = buildMqttOptions();
+                    /* ★ 加载客户端证书链，用于 CONNECT / handleAuth */
+                    let certBundle = null;
+                    if (wsConfig.enableHandleAuth) {
+                        try {
+                            certBundle = await loadCertBundle();
+                            addLog('info', `已加载客户端证书链（${certBundle.chainPartCount} 段）用于 MQTT 5 AUTH`);
+                        } catch (e) {
+                            addLog('err', `加载客户端证书失败: ${e && e.message ? e.message : e}（将跳过 AUTH 认证）`);
+                        }
+                        if (manualClose) { connecting.value = false; return; }
+                    }
 
-                    /**
-                     * 关键：用 createWebsocket 手动构造 WebSocket，
-                     * 把完整的 protocols 数组传给浏览器原生 WebSocket。
-                     * 浏览器会将这些子协议全部写入 Sec-WebSocket-Protocol 请求头。
-                     */
+                    const mqttPart = buildMqttOptions(certBundle);
+
                     const options = {
                         ...mqttPart,
                         createWebsocket: (_url, _defaultSubProtocols, _wsOpts) => {
@@ -1183,6 +1438,11 @@
                     const client = mqtt.connect(wsUrl, options);
                     mqttClient = client;
 
+                    /* ★ 安装 handleAuth（必须在 AUTH 报文到达前） */
+                    if (certBundle && wsConfig.enableHandleAuth) {
+                        installHandleAuth(client, certBundle, addLog);
+                    }
+
                     client.on('connect', (connack) => {
                         if (mqttClient !== client) return;
                         connected.value = true;
@@ -1194,7 +1454,6 @@
                             if (stream && stream.protocol) negotiated = stream.protocol;
                         } catch (e) { /* ignore */ }
 
-                        // MQTT 5 的 CONNACK 会携带 reasonCode 和 properties
                         const reasonCode = connack && connack.reasonCode !== undefined ? connack.reasonCode : '—';
                         addLog('info', `MQTT 5 连接成功（${secure ? 'WSS' : 'WS'}）`
                             + `，CONNACK reasonCode=${reasonCode}`
@@ -1202,6 +1461,7 @@
 
                         if (connack && connack.properties) {
                             const props = connack.properties;
+                            if (props.authenticationMethod) addLog('info', `Broker 认证方式: ${props.authenticationMethod}`);
                             if (props.assignedClientIdentifier) addLog('info', `Broker 分配 ClientID: ${props.assignedClientIdentifier}`);
                             if (props.serverKeepAlive !== undefined) addLog('info', `Broker 指定 KeepAlive: ${props.serverKeepAlive}s`);
                             if (props.maximumQoS !== undefined) addLog('info', `Broker 支持的最大 QoS: ${props.maximumQoS}`);
@@ -1212,7 +1472,6 @@
                             if (err) {
                                 addLog('err', `订阅失败: ${err.message}`);
                             } else {
-                                // MQTT 5 的 SUBACK 里 granted[i].qos 可能是 Reason Code（>= 128 表示失败）
                                 const reasons = Array.isArray(granted)
                                     ? granted.map(g => `${g.topic}:${g.qos}`).join(', ')
                                     : '';
@@ -1222,7 +1481,7 @@
                     });
 
                     client.on('close', () => {
-                        if (mqttClient !== client) return;   // 已被新连接替换
+                        if (mqttClient !== client) return;
                         if (connected.value) addLog('err', 'MQTT 连接已断开');
                         connected.value = false;
 
@@ -1236,10 +1495,8 @@
 
                     client.on('error', (err) => {
                         if (mqttClient !== client) return;
-                        // MQTT 5 的错误对象可能带 code / reasonCode
                         const extra = err && err.code !== undefined ? ` (code=${err.code})` : '';
                         addLog('err', `MQTT 错误: ${err.message}${extra}`);
-                        // 由 close 事件统一调度重连
                     });
 
                     client.on('message', (topic, payload, packet) => {
@@ -1247,7 +1504,6 @@
                         try { text = payload.toString(); }
                         catch (e) { text = '[无法解析的 payload]'; }
 
-                        // MQTT 5 的 PUBLISH 报文可带 userProperties
                         let userProps = '';
                         if (packet && packet.properties && packet.properties.userProperties) {
                             const ups = packet.properties.userProperties;
@@ -1345,7 +1601,6 @@
                         return;
                     }
                     const topic = connectForm.pubTopic;
-                    // MQTT 5 的 publish 支持 properties，这里加上 userProperties 便于后端识别
                     mqttClient.publish(topic, pubMessage.value, {
                         qos: 0,
                         properties: {
