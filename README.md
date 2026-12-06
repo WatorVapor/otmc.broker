@@ -17,10 +17,15 @@ dashboard stack issues client certificates and serves a browser UI.
 
 ```mermaid
 flowchart TD
-    C[Client<br/>mTLS certificate chain] -->|MQTT 5 TCP :8883| H[HAProxy Gate]
+    C[Client TCP<br/>mTLS certificate chain] -->|MQTT 5 TCP :8883| H[HAProxy Gate]
 
     H -->|Lua DHT routing<br/>cert-hash distance| NA[Nginx Inner :18883<br/>TLS + mTLS]
     H -->|Lua DHT routing<br/>cert-hash distance| NB[Nginx Inner :18883<br/>TLS + mTLS]
+
+    C2[Client WebSocket<br/>Certificate chain] -->|MQTT 5 WSS | WSS[ WebSocket Gate]
+
+    WSS -->|Nodejs DHT routing<br/>cert-hash distance| NA[Nginx Inner :18883<br/>TLS + mTLS]
+    WSS -->|Nodejs DHT routing<br/>cert-hash distance| NB[Nginx Inner :18883<br/>TLS + mTLS]
 
     NA -->|UDS /var/run/otmc/mqtt.sock| BA[Node.js Broker A]
     NB -->|UDS /var/run/otmc/mqtt.sock| BB[Node.js Broker B]
@@ -45,10 +50,11 @@ published container ports.
 | `HAProxy_Gate/` | Public mTLS ingress on `:8883`, certificate-hash routing, backend reload | Active |
 | `Nginx_Inner/` | Internal TLS endpoint on `:18883` to the broker UDS | Active |
 | `ValKey-Cluster/` | Three host-specific Valkey deployments for discovery and pub/sub | Active |
-| `dashboard/` | Static browser UI on `:10443` plus the OpenSSL signing API | Active |
+| `Dashboard/` | Static browser UI on `:10443` plus the OpenSSL signing API | Active |
 | `CXX_Broker/` | C++26/`async_mqtt` prototype | Prototype, not in compose |
-| `WebSocket_Gate/` | WebSocket-to-MQTT bridge prototype | Prototype, not runnable as-is |
-| `test/client_mtls/` | End-to-end reference MQTT client | Reference |
+| `WebSocket_Gate/` | WebSocket-to-MQTT bridge prototype | Active |
+| `OutTest/client_mtls/` | End-to-end reference MQTT client | Reference |
+| `test/client_mtls/` | End-to-end reference MQTT client | Reference deprecated |
 
 ## Repository layout
 
@@ -57,8 +63,9 @@ Nodejs_Broker/                 MQTT 5 broker process and UDS listener
 HAProxy_Gate/                  HAProxy config, Lua routing, dynamic backend sync
 Nginx_Inner/                   TLS stream proxy to the broker UDS
 ValKey-Cluster/                Per-host Valkey TLS cluster deployments
-dashboard/                     nginx + static www + SpaceService
+Dashboard/                     nginx + static www + SpaceService
 test/client_mtls/              mTLS MQTT reference client
+OutTest/client_mtls            mTLS MQTT test client from internet
 CXX_Broker/                    C++26 prototype
 WebSocket_Gate/                WebSocket bridge prototype
 docker-compose.yml             Core ingress stack
@@ -125,18 +132,18 @@ process needs in order to run `docker kill -s HUP otmc-haproxy` after writing a
 new backend file. The compose `haproxy-syncbackend` service has no Docker
 socket or CLI and therefore cannot reload HAProxy.
 
-### 4. Start the dashboard stack
+### 4. Start the Dashboard stack
 
 ```bash
-docker compose -f dashboard/docker-compose.yml up -d
+docker compose -f Dashboard/docker-compose.yml up -d
 ```
 
-nginx serves `dashboard/www` over HTTPS and HTTP/3 on `:10443`. It does not
+nginx serves `Dashboard/www` over HTTPS and HTTP/3 on `:10443`. It does not
 start `SpaceService`; start that separately because it needs read-write access
 to the client certificate directory:
 
 ```bash
-cd dashboard/SpaceService
+cd Dashboard/SpaceService
 ./run.x.bash       # interactive node:26 shell
 npm install        # first run only
 npm run dev
@@ -151,7 +158,7 @@ Both compose files parse:
 
 ```bash
 docker compose config -q
-docker compose -f dashboard/docker-compose.yml config -q
+docker compose -f Dashboard/docker-compose.yml config -q
 ```
 
 There is no lint, typecheck, CI, or automated test suite. Every `npm test`
@@ -380,20 +387,12 @@ The binary listens on hardcoded `/dev/shm/mqtt/async_mqtt_broker.sock`.
 ignored. Root `build/` is an ignored CMake/FetchContent tree; do not treat it as
 repository source.
 
-### `ProxyWSS`
+### `WebSocket_Gate`
 
 A prototype WebSocket-to-MQTT bridge with a hardcoded backend list, a fixed
 `your-secret-token` check, and a `:8080` listener. It uses CommonJS `require`
 inside a `.mjs` file and has no `package.json`, so it is not runnable as
 committed. Do not wire it into compose without fixing both issues.
-
-### Envoy/QUIC + Raft design
-
-The earlier README documented an Envoy/QUIC ingress, PROXY protocol, C++26
-broker, and Raft-based cross-node synchronization. That architecture is still a
-design target only: no compose file starts Envoy, the C++ broker, or a Raft
-service, and the production data path remains HAProxy -> nginx -> Node.js
-broker -> local subscribers.
 
 ## License
 

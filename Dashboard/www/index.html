@@ -1,0 +1,1703 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#001529" />
+    <title>IoT Dashboard · MQTT over WebSocket</title>
+
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/antdv-next@1.7.0/dist/reset.css" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/antdv-next@1.7.0/dist/antd.css" />
+
+    <style>
+        html, body, #app { height: 100%; margin: 0; background: #f0f2f5; }
+        body {
+            overflow-x: hidden;
+            -webkit-text-size-adjust: 100%;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        .logo {
+            height: 64px;
+            display: flex; align-items: center; justify-content: center;
+            color: #fff; font-size: 16px; font-weight: 600; letter-spacing: 0.5px;
+            white-space: nowrap; overflow: hidden;
+        }
+
+        .site-header {
+            background: #fff; padding: 0 24px; display: flex; align-items: center;
+            justify-content: space-between; box-shadow: 0 1px 4px rgba(0, 21, 41, 0.08);
+        }
+        .header-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+        .header-title { font-size: 16px; font-weight: 600; white-space: nowrap; }
+        .conn-state { font-size: 12px; white-space: nowrap; display: inline-flex; align-items: center; }
+        .header-right { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
+
+        .stat-card .ant-card-body { padding: 18px 22px; }
+        .stat-label { color: #8c8c8c; font-size: 13px; margin-bottom: 6px; }
+        .stat-value { font-size: 26px; font-weight: 600; color: #1f1f1f; line-height: 1.2; }
+        .chart-box { height: 320px; width: 100%; }
+        .live-dot {
+            display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+            margin-right: 6px; animation: pulse 1.4s infinite; flex: none;
+        }
+        .live-dot.on  { background: #52c41a; }
+        .live-dot.off { background: #bfbfbf; animation: none; }
+        @keyframes pulse {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.35; transform: scale(1.3); }
+        }
+        .ant-layout-content { padding: 24px; }
+        .conn-form .ant-form-item { margin-bottom: 12px; }
+        .msg-log {
+            background: #1e1e1e; color: #d4d4d4; font-family: 'Consolas', monospace;
+            font-size: 12px; line-height: 1.6; padding: 12px; border-radius: 6px;
+            height: 220px; overflow-y: auto;
+            white-space: pre-wrap; word-break: break-all;
+            -webkit-overflow-scrolling: touch;
+        }
+        .msg-log .t { color: #569cd6; }
+        .msg-log .err { color: #f48771; }
+
+        .alert-list { padding: 0; margin: 0; list-style: none; }
+        .alert-item {
+            display: flex; justify-content: space-between; align-items: center;
+            padding: 10px 0; border-bottom: 1px solid #f0f0f0; font-size: 13px;
+        }
+        .alert-item:last-child { border-bottom: none; }
+        .alert-item .meta { font-size: 12px; color: #8c8c8c; }
+
+        .device-cards { display: flex; flex-direction: column; gap: 10px; }
+        .device-card {
+            border: 1px solid #f0f0f0; border-radius: 8px;
+            padding: 10px 12px; background: #fafafa;
+        }
+        .device-card-head {
+            display: flex; justify-content: space-between; align-items: center;
+            margin-bottom: 6px;
+        }
+        .device-id { font-weight: 600; font-size: 14px; }
+        .device-card-body {
+            display: flex; flex-wrap: wrap; gap: 12px;
+            font-size: 13px; color: #595959;
+        }
+        .device-card-foot { margin-top: 6px; font-size: 12px; color: #8c8c8c; }
+        .empty-tip { text-align: center; color: #8c8c8c; font-size: 13px; padding: 18px 0; }
+
+        .layer-block {
+            border: 1px dashed #e0e0e0;
+            border-radius: 8px;
+            padding: 12px 12px 2px;
+            margin-bottom: 14px;
+            background: #fcfcfc;
+        }
+        .layer-title {
+            font-size: 12px; font-weight: 600; color: #1677ff;
+            letter-spacing: 0.3px; margin-bottom: 10px;
+            display: flex; align-items: center; gap: 6px;
+        }
+        .layer-title .badge {
+            background: #e6f4ff; color: #1677ff; border-radius: 4px;
+            font-size: 11px; padding: 1px 6px; font-weight: 500;
+        }
+        .ws-preview {
+            font-size: 12px; color: #595959;
+            background: #f6ffed; border: 1px solid #b7eb8f;
+            border-radius: 6px; padding: 8px 10px; margin-bottom: 12px;
+            word-break: break-all; line-height: 1.7;
+        }
+        .ws-preview code {
+            background: #fff; border: 1px solid #d9d9d9; border-radius: 3px;
+            padding: 0 4px; font-family: 'Consolas', monospace; color: #d4380d;
+            margin-right: 4px;
+        }
+        .ws-preview b { color: #237804; }
+        .ws-preview .muted { color: #8c8c8c; }
+        .ws-preview .err-text { color: #cf1322; }
+
+        .auth-preview {
+            font-size: 12px; color: #595959;
+            background: #f0f5ff; border: 1px solid #adc6ff;
+            border-radius: 6px; padding: 8px 10px; margin-bottom: 12px;
+            word-break: break-all; line-height: 1.7;
+        }
+        .auth-preview code {
+            background: #fff; border: 1px solid #d9d9d9; border-radius: 3px;
+            padding: 0 4px; font-family: 'Consolas', monospace; color: #1d39c4;
+            margin-right: 4px;
+        }
+
+        .cert-status-list { list-style: none; margin: 0; padding: 0; }
+        .cert-status-item {
+            display: flex; align-items: center; gap: 8px;
+            padding: 6px 0; font-size: 13px;
+            border-bottom: 1px dashed #f0f0f0;
+        }
+        .cert-status-item:last-child { border-bottom: none; }
+        .cert-status-item .dot {
+            width: 8px; height: 8px; border-radius: 50%; flex: none;
+        }
+        .cert-status-item .dot.ok  { background: #52c41a; }
+        .cert-status-item .dot.bad { background: #ff4d4f; }
+        .cert-status-item .dot.warn { background: #faad14; }
+        .cert-status-item .label { font-weight: 500; min-width: 110px; }
+        .cert-status-item .subject {
+            flex: 1; color: #595959; font-family: 'Consolas', monospace;
+            font-size: 12px; word-break: break-all;
+        }
+        .store-badge {
+            font-size: 10px !important;
+            line-height: 16px !important;
+            padding: 0 6px !important;
+            margin: 0 !important;
+        }
+
+        @media (max-width: 768px) {
+            .site-header { height: 56px; padding: 0 8px; line-height: normal; }
+            .header-left { gap: 6px; }
+            .header-title { font-size: 15px; }
+            .conn-state { font-size: 11px; }
+            .header-right { gap: 8px; }
+            .ant-layout-content { padding: 12px 12px calc(12px + env(safe-area-inset-bottom)); }
+            .ant-card-head { padding: 0 12px; min-height: 44px; }
+            .ant-card-head-title { font-size: 14px; padding: 10px 0; }
+            .ant-card-body { padding: 14px 12px; }
+            .stat-card .ant-card-body { padding: 12px 14px; }
+            .stat-label { font-size: 12px; margin-bottom: 2px; }
+            .stat-value { font-size: 20px; }
+            .chart-box { height: 220px; }
+            .msg-log { height: 160px; font-size: 11px; padding: 10px; }
+            .alert-item { flex-direction: column; align-items: flex-start; gap: 4px; }
+            .alert-item .meta { font-size: 11px; }
+            .ant-form-item .ant-input,
+            .ant-form-item .ant-input-affix-wrapper,
+            .ant-form-item textarea.ant-input,
+            .ant-form-item .ant-select-selector { font-size: 16px; }
+            .ant-btn { min-height: 32px; }
+            .ant-btn-sm { min-height: 30px; padding: 0 10px; }
+            .layer-block { padding: 10px 10px 0; }
+            .ws-preview { font-size: 11px; }
+            .auth-preview { font-size: 11px; }
+            .cert-status-item .label { min-width: 80px; font-size: 12px; }
+            .cert-status-item .subject { font-size: 11px; }
+        }
+
+        @media (max-width: 480px) {
+            .header-title { display: none; }
+            .chart-box { height: 200px; }
+        }
+    </style>
+</head>
+<body>
+    <div id="app">
+        <a-layout style="min-height: 100vh;">
+            <a-layout-sider
+                v-if="!isMobile"
+                v-model:collapsed="collapsed"
+                collapsible
+                :trigger="null"
+                :width="208"
+                theme="dark"
+            >
+                <div class="logo">{{ collapsed ? '导航' : 'OTMC 导航' }}</div>
+                <a-menu theme="dark" mode="inline" :selected-keys="selectedKeys">
+                    <a-menu-item key="overview"><a href="/" rel="noopener" style="display:block">🏠 首页</a></a-menu-item>
+                    <a-menu-item key="setup"><a href="/setup" rel="noopener" style="display:block">⚙️ 设置</a></a-menu-item>
+                </a-menu>
+            </a-layout-sider>
+
+            <a-drawer
+                v-if="isMobile"
+                v-model:open="drawerOpen"
+                placement="left"
+                :width="230"
+                :closable="false"
+                :styles="{ body: { padding: 0, background: '#001529' } }"
+            >
+                <div class="logo">OTMC 导航</div>
+                <a-menu theme="dark" mode="inline" :selected-keys="selectedKeys" @click="drawerOpen = false">
+                    <a-menu-item key="overview"><a href="/" rel="noopener" style="display:block">🏠 首页</a></a-menu-item>
+                    <a-menu-item key="setup"><a href="/setup" rel="noopener" style="display:block">⚙️ 设置</a></a-menu-item>
+                </a-menu>
+            </a-drawer>
+
+            <a-layout>
+                <a-layout-header class="site-header">
+                    <div class="header-left">
+                        <a-button type="text" @click="toggleMenu">
+                            <span v-if="isMobile || collapsed">☰</span><span v-else>✕</span>
+                        </a-button>
+                        <span class="header-title">MQTT 实时监控</span>
+                        <span class="conn-state" :style="{ color: connected ? '#52c41a' : '#bfbfbf' }">
+                            <span class="live-dot" :class="connected ? 'on' : 'off'"></span>
+                            {{ connected ? '已连接' : (connecting ? '连接中…' : '未连接') }}
+                        </span>
+                    </div>
+                    <div class="header-right">
+                        <a-button size="small" :type="connected ? 'default' : 'primary'" @click="connectMQTT" :loading="connecting">
+                            {{ connected ? '重新连接' : '连接' }}
+                        </a-button>
+                        <a-button size="small" danger :disabled="!connected" @click="disconnectMQTT">断开</a-button>
+                        <a-avatar v-if="!isMobile" style="background-color:#1677ff;">运</a-avatar>
+                    </div>
+                </a-layout-header>
+
+                <a-layout-content>
+                    <a-row :gutter="[16, 16]">
+                        <a-col :xs="24" :lg="10">
+                            <a-card variant="borderless" title="MQTT 连接配置">
+                                <a-form layout="vertical" class="conn-form">
+                                    <a-form-item label="Broker WebSocket URL">
+                                        <a-input v-model:value="connectForm.url" placeholder="ws://broker.emqx.io:8083/mqtt"></a-input>
+                                    </a-form-item>
+
+                                    <div class="layer-block">
+                                        <div class="layer-title">
+                                            传输层 · WebSocket
+                                            <span class="badge">自动证书认证</span>
+                                        </div>
+
+                                        <a-form-item label="附加查询参数（可选，拼到 URL）">
+                                            <a-input
+                                                v-model:value="wsConfig.extraQuery"
+                                                placeholder="token=xxx&v=1"
+                                            ></a-input>
+                                        </a-form-item>
+
+                                        <a-form-item label="校验 TLS 证书（仅 Node 端生效，浏览器忽略）">
+                                            <a-switch v-model:checked="wsConfig.rejectUnauthorized" />
+                                        </a-form-item>
+
+                                        <a-form-item label="将证书链（叶子 / 2 级 CA / 1 级 CA）追加为独立子协议">
+                                            <a-switch v-model:checked="wsConfig.appendCertsAsProtocols" />
+                                        </a-form-item>
+
+                                        <div style="margin-bottom: 10px;">
+                                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                                                <span style="font-size: 13px; font-weight: 500;">客户端证书链状态</span>
+                                                <a-button size="small" :loading="certStatus.loading" @click="refreshCertStatus">重新读取</a-button>
+                                            </div>
+                                            <ul class="cert-status-list">
+                                                <li class="cert-status-item">
+                                                    <span class="dot" :class="certStatus.leafReady ? 'ok' : 'bad'"></span>
+                                                    <span class="label">叶子证书 + 私钥</span>
+                                                    <a-tag
+                                                        v-if="certStatus.leafSource"
+                                                        :color="sourceColor(certStatus.leafSource)"
+                                                        class="store-badge"
+                                                    >{{ sourceLabel(certStatus.leafSource) }}</a-tag>
+                                                    <span class="subject">{{ certStatus.leafSubject || '(未找到)' }}</span>
+                                                </li>
+                                                <li class="cert-status-item">
+                                                    <span class="dot" :class="certStatus.interReady ? 'ok' : 'bad'"></span>
+                                                    <span class="label">Space 2nd-Level CA</span>
+                                                    <a-tag
+                                                        v-if="certStatus.interSource"
+                                                        :color="sourceColor(certStatus.interSource)"
+                                                        class="store-badge"
+                                                    >{{ sourceLabel(certStatus.interSource) }}</a-tag>
+                                                    <span class="subject">{{ certStatus.interSubject || '(未找到)' }}</span>
+                                                </li>
+                                                <li class="cert-status-item">
+                                                    <span class="dot" :class="certStatus.topReady ? 'ok' : 'bad'"></span>
+                                                    <span class="label">Space 1st-Level CA</span>
+                                                    <a-tag
+                                                        v-if="certStatus.topSource"
+                                                        :color="sourceColor(certStatus.topSource)"
+                                                        class="store-badge"
+                                                    >{{ sourceLabel(certStatus.topSource) }}</a-tag>
+                                                    <span class="subject">{{ certStatus.topSubject || '(未找到)' }}</span>
+                                                </li>
+                                            </ul>
+                                        </div>
+
+                                        <div class="ws-preview">
+                                            <div v-if="certStatus.error" class="err-text">
+                                                ⚠️ {{ certStatus.error }}
+                                            </div>
+                                            <div v-else-if="lastTokenBytes > 0">
+                                                已附加 <b>auth.&lt;token&gt;</b> 子协议（{{ lastTokenBytes }} 字节）
+                                                <template v-if="lastCertProtocols.length > 0">
+                                                    ，以及 {{ lastCertProtocols.length }} 个证书链子协议
+                                                    <code>{{ lastCertProtocols.map(p => p.name + '=' + p.bytes + 'B').join(' ') }}</code>
+                                                </template>
+                                                ，Sec-WebSocket-Protocol 合计约 <b>{{ lastProtocolBytes }}</b> 字节。
+                                                <br />
+                                                <span class="muted">
+                                                    签名算法 <code>ECDSA P-384 / SHA-384</code>；
+                                                    证书链 DER 依次为 叶子 → 2 级 CA → 1 级 CA；
+                                                    每次连接都会用叶子私钥重新签名
+                                                    <code>{{ signPreviewPayload }}</code>。
+                                                </span>
+                                                <div v-if="lastProtocolBytes > 6000" class="err-text" style="margin-top:6px;">
+                                                    ⚠️ Sec-WebSocket-Protocol 已超过 6 KB，部分反向代理（默认 8 KB 头部上限）可能拒绝连接。
+                                                </div>
+                                            </div>
+                                            <div v-else class="muted">
+                                                连接时将自动读取 3 张证书（优先 leader，缺失时回退 follower）
+                                                并用叶子私钥签名，附加到
+                                                <code>Sec-WebSocket-Protocol: mqtt, auth.&lt;base64url&gt;, cert-leaf.&lt;base64url&gt;, cert-ca2.&lt;base64url&gt;, cert-ca1.&lt;base64url&gt;</code>。
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div class="layer-block">
+                                        <div class="layer-title">
+                                            协议层 · MQTT 5
+                                            <span class="badge">clientId / 凭据 / Enhanced Auth</span>
+                                        </div>
+
+                                        <a-row :gutter="12">
+                                            <a-col :xs="24" :sm="12">
+                                                <a-form-item label="Client ID">
+                                                    <a-input v-model:value="connectForm.clientId"></a-input>
+                                                </a-form-item>
+                                            </a-col>
+                                            <a-col :xs="24" :sm="12">
+                                                <a-form-item label="订阅 Topic">
+                                                    <a-input v-model:value="connectForm.subTopic"></a-input>
+                                                </a-form-item>
+                                            </a-col>
+                                        </a-row>
+                                        <a-row :gutter="12">
+                                            <a-col :xs="24" :sm="12">
+                                                <a-form-item label="Username（可选）">
+                                                    <a-input v-model:value="connectForm.username"></a-input>
+                                                </a-form-item>
+                                            </a-col>
+                                            <a-col :xs="24" :sm="12">
+                                                <a-form-item label="Password（可选）">
+                                                    <a-input-password v-model:value="connectForm.password"></a-input-password>
+                                                </a-form-item>
+                                            </a-col>
+                                        </a-row>
+                                        <a-form-item label="会话过期时间（秒，0 = 断开即清除）">
+                                            <a-input-number
+                                                v-model:value="connectForm.sessionExpiryInterval"
+                                                :min="0"
+                                                :max="86400"
+                                                style="width: 100%;"
+                                            ></a-input-number>
+                                        </a-form-item>
+
+                                        <!-- ★ 新增：AUTH 挑战-响应认证开关 -->
+                                        <a-form-item label="启用 MQTT 5 AUTH 挑战-响应（Enhanced Authentication）">
+                                            <a-switch v-model:checked="wsConfig.enableHandleAuth" />
+                                        </a-form-item>
+
+                                        <div class="auth-preview" v-if="wsConfig.enableHandleAuth">
+                                            <div>
+                                                ✅ CONNECT 将携带
+                                                <code>authenticationMethod=certchain</code>
+                                                与 <code>authenticationData=&lt;证书链 PEM&gt;</code>
+                                                （叶子 + 2 级 CA + 1 级 CA）。
+                                            </div>
+                                            <div>
+                                                Broker 回 <code>AUTH (reasonCode=0x18)</code> 挑战时，
+                                                用叶子私钥执行 <code>ECDSA / SHA-256</code> 签名，
+                                                回传 <code>{ type:'client_auth', challenges:[{ data, signature, algorithm:'SHA256', keyAddress }], cert }</code>。
+                                            </div>
+                                            <div class="muted" style="margin-top:4px;">
+                                                签名采用 DER 编码（与 Node.js 端 <code>crypto.createSign('SHA256')</code> 输出一致）；
+                                                <code>keyAddress = base58(SHA-256(SPKI DER))</code>。
+                                            </div>
+                                        </div>
+                                        <div class="auth-preview" v-else style="background:#fafafa; border-color:#e8e8e8; color:#8c8c8c;">
+                                            未启用 MQTT 5 AUTH 挑战-响应认证（如需 mTLS Enhanced Authentication 请打开开关）。
+                                        </div>
+                                    </div>
+
+                                </a-form>
+                                <a-alert
+                                    type="warning"
+                                    show-icon
+                                    title="broker.emqx.io 是公共测试 Broker，所有消息公开可见，请勿发送敏感数据。"
+                                    style="font-size:12px;"
+                                ></a-alert>
+                            </a-card>
+                        </a-col>
+
+                        <a-col :xs="24" :lg="14">
+                            <a-card variant="borderless" title="消息日志">
+                                <div class="msg-log">
+                                    <div v-for="log in logs" :key="log.key">
+                                        <span class="t">[{{ log.time }}]</span>
+                                        <span :class="log.type === 'err' ? 'err' : ''">
+                                            {{ log.text }}
+                                        </span>
+                                    </div>
+                                    <div v-if="logs.length === 0" style="color:#808080;">
+                                        等待 MQTT 消息…
+                                    </div>
+                                </div>
+                            </a-card>
+                        </a-col>
+                    </a-row>
+
+                    <a-row :gutter="[16, 16]" style="margin-top:16px;">
+                        <a-col :xs="12" :sm="12" :xl="6">
+                            <a-card class="stat-card" variant="borderless">
+                                <div class="stat-label">在线设备</div>
+                                <div class="stat-value" style="color:#52c41a;">{{ summary.online }}</div>
+                            </a-card>
+                        </a-col>
+                        <a-col :xs="12" :sm="12" :xl="6">
+                            <a-card class="stat-card" variant="borderless">
+                                <div class="stat-label">离线设备</div>
+                                <div class="stat-value" style="color:#ff4d4f;">{{ summary.offline }}</div>
+                            </a-card>
+                        </a-col>
+                        <a-col :xs="12" :sm="12" :xl="6">
+                            <a-card class="stat-card" variant="borderless">
+                                <div class="stat-label">告警数</div>
+                                <div class="stat-value" style="color:#faad14;">{{ summary.alerts }}</div>
+                            </a-card>
+                        </a-col>
+                        <a-col :xs="12" :sm="12" :xl="6">
+                            <a-card class="stat-card" variant="borderless">
+                                <div class="stat-label">消息吞吐 (条/秒)</div>
+                                <div class="stat-value" style="color:#1677ff;">{{ summary.throughput }}</div>
+                            </a-card>
+                        </a-col>
+                    </a-row>
+
+                    <a-row :gutter="[16, 16]" style="margin-top:16px;">
+                        <a-col :xs="24" :lg="16">
+                            <a-card variant="borderless" title="实时环境数据（来自 MQTT）">
+                                <div ref="lineRef" class="chart-box"></div>
+                            </a-card>
+                        </a-col>
+                        <a-col :xs="24" :lg="8">
+                            <a-card variant="borderless" title="设备在线率">
+                                <div ref="donutRef" class="chart-box"></div>
+                            </a-card>
+                        </a-col>
+                    </a-row>
+
+                    <a-row :gutter="[16, 16]" style="margin-top:16px;">
+                        <a-col :xs="24" :xl="8">
+                            <a-card variant="borderless" title="发布控制指令">
+                                <a-form layout="vertical">
+                                    <a-form-item label="发布 Topic">
+                                        <a-input v-model:value="connectForm.pubTopic"></a-input>
+                                    </a-form-item>
+                                    <a-form-item label="Payload">
+                                        <a-textarea v-model:value="pubMessage" :rows="3"></a-textarea>
+                                    </a-form-item>
+                                </a-form>
+                                <a-button type="primary" block @click="publishMessage" :disabled="!connected">发布消息</a-button>
+                            </a-card>
+                        </a-col>
+
+                        <a-col :xs="24" :xl="16">
+                            <a-card variant="borderless" title="设备状态（来自 MQTT 消息）">
+                                <div v-if="isMobile" class="device-cards">
+                                    <div v-for="d in devices" :key="d.key" class="device-card">
+                                        <div class="device-card-head">
+                                            <span class="device-id">{{ d.id }}</span>
+                                            <a-tag :color="statusColor(d.status)" style="margin:0;">
+                                                {{ statusText(d.status) }}
+                                            </a-tag>
+                                        </div>
+                                        <div class="device-card-body">
+                                            <span>🌡 {{ d.temp !== null ? d.temp + ' °C' : '—' }}</span>
+                                            <span>💧 {{ d.hum !== null ? d.hum + ' %' : '—' }}</span>
+                                            <span>📍 {{ d.location }}</span>
+                                        </div>
+                                        <div class="device-card-foot">{{ d.type }} · {{ d.lastSeen }}</div>
+                                    </div>
+                                    <div v-if="devices.length === 0" class="empty-tip">暂无设备数据，等待 MQTT 消息…</div>
+                                </div>
+                                <a-table
+                                    v-else
+                                    :columns="columns"
+                                    :data-source="devices"
+                                    :pagination="false"
+                                    size="middle"
+                                    :scroll="{ x: 760 }"
+                                    :locale="{ emptyText: '暂无设备数据，等待 MQTT 消息…' }"
+                                ></a-table>
+                            </a-card>
+                        </a-col>
+                    </a-row>
+
+                    <a-row :gutter="[16, 16]" style="margin-top:16px;">
+                        <a-col :span="24">
+                            <a-card variant="borderless" title="实时告警（来自 MQTT 消息）">
+                                <ul class="alert-list">
+                                    <li v-for="item in alerts" :key="item.key" class="alert-item">
+                                        <div>
+                                            <a-tag :color="levelColor(item.level)" style="margin-right:6px;">
+                                                {{ levelText(item.level) }}
+                                            </a-tag>
+                                            <span>{{ item.message }}</span>
+                                        </div>
+                                        <span class="meta">{{ item.device }} · {{ item.time }}</span>
+                                    </li>
+                                    <li v-if="alerts.length === 0" class="alert-item" style="color:#8c8c8c;">暂无告警</li>
+                                </ul>
+                            </a-card>
+                        </a-col>
+                    </a-row>
+                </a-layout-content>
+            </a-layout>
+        </a-layout>
+    </div>
+
+    <script>window.process = { env: { NODE_ENV: 'production' } };</script>
+
+    <script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.23/dayjs.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.23/plugin/customParseFormat.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.23/plugin/weekday.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.23/plugin/localeData.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.23/plugin/weekOfYear.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.23/plugin/weekYear.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.23/plugin/advancedFormat.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.23/plugin/quarterOfYear.js"></script>
+    <script>
+        dayjs.extend(dayjs_plugin_customParseFormat);
+        dayjs.extend(dayjs_plugin_weekday);
+        dayjs.extend(dayjs_plugin_localeData);
+        dayjs.extend(dayjs_plugin_weekOfYear);
+        dayjs.extend(dayjs_plugin_weekYear);
+        dayjs.extend(dayjs_plugin_advancedFormat);
+        dayjs.extend(dayjs_plugin_quarterOfYear);
+    </script>
+
+    <script src="https://cdn.jsdelivr.net/npm/vue@3.5.44/dist/vue.global.prod.js"></script>
+
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/mqtt@5.16.1/dist/mqtt.min.js"></script>
+
+    <script src="https://cdn.jsdelivr.net/npm/antdv-next@1.7.0/dist/antd.js"></script>
+
+    <script>
+        const { createApp, ref, reactive, computed, onMounted, onBeforeUnmount, h, nextTick } = Vue;
+
+        /* =========================================================
+         * IndexedDB：leader 优先，缺失时回退 follower
+         * ========================================================= */
+        const DB_NAME = 'omtc-mtls-keystore';
+
+        const STORE_NAMES = [
+            'browser_leader_cert_and_keys',
+            'browser_follower_cert_and_keys',
+        ];
+
+        const CERT_KEYS = {
+            top:   'client-space-top',
+            inter: 'client-space-inter',
+            leaf:  'client-space-leaf',
+        };
+
+        let dbPromise = null;
+        function openDb() {
+            if (dbPromise) return dbPromise;
+            dbPromise = new Promise((resolve, reject) => {
+                let req;
+                try { req = indexedDB.open(DB_NAME); }
+                catch (e) { return reject(e); }
+                req.onupgradeneeded = () => {
+                    const db = req.result;
+                    STORE_NAMES.forEach((name) => {
+                        if (!db.objectStoreNames.contains(name)) db.createObjectStore(name);
+                    });
+                };
+                req.onsuccess = () => resolve(req.result);
+                req.onerror  = () => reject(req.error || new Error('IndexedDB 打开失败'));
+                req.onblocked = () => reject(new Error('IndexedDB 打开被其他标签页阻塞'));
+            });
+            dbPromise.catch(() => { dbPromise = null; });
+            return dbPromise;
+        }
+
+        async function dbGetFromStore(storeName, key) {
+            const db = await openDb();
+            if (!db.objectStoreNames.contains(storeName)) return null;
+            return new Promise((resolve, reject) => {
+                try {
+                    const tx = db.transaction(storeName, 'readonly');
+                    const req = tx.objectStore(storeName).get(key);
+                    req.onsuccess = () => resolve(req.result || null);
+                    req.onerror   = () => reject(req.error);
+                } catch (e) {
+                    reject(e);
+                }
+            });
+        }
+
+        async function dbGetWithFallback(key) {
+            const errors = [];
+            for (const storeName of STORE_NAMES) {
+                try {
+                    const rec = await dbGetFromStore(storeName, key);
+                    if (rec) return { record: rec, storeName, errors };
+                } catch (e) {
+                    errors.push(`${storeName}: ${e && e.message ? e.message : e}`);
+                }
+            }
+            return { record: null, storeName: null, errors };
+        }
+
+        /* =========================================================
+         * 编码工具
+         * ========================================================= */
+        function pemToDerBytes(pem) {
+            const b64 = String(pem)
+                .replace(/-----BEGIN [^-]+-----/g, '')
+                .replace(/-----END [^-]+-----/g, '')
+                .replace(/\s+/g, '');
+            const bin = atob(b64);
+            const out = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+            return out;
+        }
+
+        function bytesToBase64url(bytes) {
+            let binary = '';
+            const CHUNK = 0x8000;
+            for (let i = 0; i < bytes.length; i += CHUNK) {
+                binary += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
+            }
+            return btoa(binary)
+                .replace(/\+/g, '-')
+                .replace(/\//g, '_')
+                .replace(/=+$/, '');
+        }
+
+        function bytesToBase64(bytes) {
+            let binary = '';
+            const CHUNK = 0x8000;
+            for (let i = 0; i < bytes.length; i += CHUNK) {
+                binary += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
+            }
+            return btoa(binary);
+        }
+
+        /* base58（Bitcoin alphabet，与 npm bs58 一致） */
+        const BS58_ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+        function bytesToBase58(bytes) {
+            const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+            if (!u8.length) return '';
+            let zeros = 0;
+            while (zeros < u8.length && u8[zeros] === 0) zeros++;
+            const digits = []; // little-endian base58 digits
+            for (let i = zeros; i < u8.length; i++) {
+                let carry = u8[i];
+                for (let j = 0; j < digits.length; j++) {
+                    carry += digits[j] << 8;
+                    digits[j] = carry % 58;
+                    carry = (carry / 58) | 0;
+                }
+                while (carry > 0) {
+                    digits.push(carry % 58);
+                    carry = (carry / 58) | 0;
+                }
+            }
+            let result = BS58_ALPHABET[0].repeat(zeros);
+            for (let i = digits.length - 1; i >= 0; i--) result += BS58_ALPHABET[digits[i]];
+            return result;
+        }
+
+        /* Web Crypto 的 ECDSA 签名是 raw (r||s)，Node.js crypto.createSign 输出 DER */
+        function rawEcdsaToDer(raw) {
+            if (!raw || !raw.length) return raw;
+            if (raw[0] === 0x30) return raw; // 已是 DER
+            const half = raw.length >>> 1;
+            const encInt = (bytes) => {
+                let i = 0;
+                while (i < bytes.length - 1 && bytes[i] === 0) i++;
+                const v = Array.from(bytes.slice(i));
+                if (v[0] & 0x80) v.unshift(0);
+                return v;
+            };
+            const r = encInt(raw.slice(0, half));
+            const s = encInt(raw.slice(half));
+            const contentLen = 2 + r.length + 2 + s.length;
+            if (contentLen < 128) {
+                return new Uint8Array([0x30, contentLen, 0x02, r.length, ...r, 0x02, s.length, ...s]);
+            }
+            const lenBytes = [];
+            let len = contentLen;
+            while (len > 0) { lenBytes.unshift(len & 0xff); len >>>= 8; }
+            return new Uint8Array([
+                0x30, 0x80 | lenBytes.length, ...lenBytes,
+                0x02, r.length, ...r, 0x02, s.length, ...s,
+            ]);
+        }
+
+        /* 从 X.509 证书 PEM 中提取 SubjectPublicKeyInfo (SPKI) DER */
+        function extractSpkiDer(certPem) {
+            const der = pemToDerBytes(certPem);
+            function readTLV(b, o) {
+                const start = o;
+                const tag = b[o++];
+                let len = b[o++];
+                if (len & 0x80) {
+                    const n = len & 0x7f;
+                    len = 0;
+                    for (let i = 0; i < n; i++) len = (len << 8) | b[o++];
+                }
+                return { tag, valueStart: o, valueEnd: o + len, rawStart: start, rawEnd: o + len };
+            }
+            const cert = readTLV(der, 0);
+            const tbs  = readTLV(der, cert.valueStart);
+            let o = tbs.valueStart;
+            if (der[o] === 0xa0) o = readTLV(der, o).rawEnd; // [0] version
+            o = readTLV(der, o).rawEnd; // serialNumber
+            o = readTLV(der, o).rawEnd; // signature AlgorithmIdentifier
+            o = readTLV(der, o).rawEnd; // issuer
+            o = readTLV(der, o).rawEnd; // validity
+            o = readTLV(der, o).rawEnd; // subject
+            const spki = readTLV(der, o); // subjectPublicKeyInfo
+            return der.slice(spki.rawStart, spki.rawEnd);
+        }
+
+        /* keyAddress = base58(SHA-256(SPKI DER))，与 Node.js 端一致 */
+        async function computeKeyAddressFromCert(certPem) {
+            const spki = extractSpkiDer(certPem);
+            const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', spki));
+            return bytesToBase58(digest);
+        }
+
+        /* 把字符串转成 mqtt-packet 可写入的二进制对象
+         * 浏览器里没有 Buffer 时，用 Uint8Array + copy shim 兼容 mqtt-packet 的 .copy(target, offset) 写入 */
+        function toMqttBinary(str) {
+            if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
+                try { return Buffer.from(str, 'utf8'); } catch (e) { /* fallthrough */ }
+            }
+            const u8 = new TextEncoder().encode(str);
+            if (typeof u8.copy !== 'function') {
+                Object.defineProperty(u8, 'copy', {
+                    value(target, targetStart = 0) { target.set(this, targetStart); },
+                    enumerable: false,
+                });
+            }
+            return u8;
+        }
+
+        /* AUTH packet 上的 authenticationData 可能是 Buffer / Uint8Array / string */
+        function bytesToStr(b) {
+            if (b == null) return '';
+            if (typeof b === 'string') return b;
+            const u8 = b instanceof Uint8Array ? b : new Uint8Array(b);
+            return new TextDecoder().decode(u8);
+        }
+
+        /* =========================================================
+         * 从 IndexedDB 装载客户端证书链（叶子 + 2 级 CA + 1 级 CA）
+         * ========================================================= */
+        async function loadCertBundle() {
+            const [leafRes, interRes, topRes] = await Promise.all([
+                dbGetWithFallback(CERT_KEYS.leaf),
+                dbGetWithFallback(CERT_KEYS.inter),
+                dbGetWithFallback(CERT_KEYS.top),
+            ]);
+            const leaf  = leafRes.record;
+            const inter = interRes.record;
+            const top   = topRes.record;
+
+            if (!leaf || !leaf.privateKey) throw new Error('未找到叶子证书私钥');
+            if (!leaf.certPem)             throw new Error('叶子证书尚未签发');
+
+            const parts = [leaf.certPem.trim()];
+            if (inter && inter.certPem) parts.push(inter.certPem.trim());
+            if (top   && top.certPem)   parts.push(top.certPem.trim());
+
+            return {
+                leafPrivateKey: leaf.privateKey,
+                leafCertPem: leaf.certPem,
+                chainPem: parts.join('\n') + '\n',
+                chainPartCount: parts.length,
+            };
+        }
+
+        /* =========================================================
+         * 安装 MQTT 5 AUTH 挑战-响应处理器（对应 Node.js 的 handleAuth）
+         * ========================================================= */
+        function installHandleAuth(client, bundle, addLog) {
+            client.handleAuth = (packet, callback) => {
+                (async () => {
+                    try {
+                        const challengeBytes = packet && packet.properties
+                            ? packet.properties.authenticationData
+                            : null;
+                        if (!challengeBytes) {
+                            addLog('err', 'handleAuth: AUTH 报文中缺少挑战数据');
+                            return callback(new Error('Missing challenge data'));
+                        }
+
+                        const challengeStr = bytesToStr(challengeBytes);
+                        const challengeMsg = {
+                            challenge: challengeStr,
+                            timeStamp: new Date().toISOString(),
+                        };
+                        addLog('info', `handleAuth: 收到挑战 "${challengeStr.slice(0, 48)}${challengeStr.length > 48 ? '…' : ''}"`);
+
+                        // 与 Node.js 端一致：JSON.stringify(challengeMsg) 用 SHA-256 签名
+                        const payloadBytes = new TextEncoder().encode(JSON.stringify(challengeMsg));
+                        const rawSig = new Uint8Array(
+                            await crypto.subtle.sign(
+                                { name: 'ECDSA', hash: 'SHA-256' },
+                                bundle.leafPrivateKey,
+                                payloadBytes
+                            )
+                        );
+                        // Node.js crypto.createSign 输出 DER，这里转换后保持兼容
+                        const derSig = rawEcdsaToDer(rawSig);
+                        const signatureB64 = bytesToBase64(derSig);
+
+                        const keyAddress = await computeKeyAddressFromCert(bundle.leafCertPem);
+
+                        const challengedMsg = {
+                            type: 'client_auth',
+                            challenges: [{
+                                data: challengeMsg,
+                                signature: signatureB64,
+                                algorithm: 'SHA256',
+                                keyAddress,
+                            }],
+                            cert: bundle.chainPem,
+                        };
+
+                        addLog('info', `handleAuth: 已应答挑战，algorithm=SHA256，keyAddress=${keyAddress.slice(0, 14)}…`);
+
+                        callback(null, {
+                            cmd: 'auth',
+                            reasonCode: 0x18,
+                            properties: {
+                                authenticationMethod: 'certchain',
+                                authenticationData: toMqttBinary(JSON.stringify(challengedMsg)),
+                            },
+                        });
+                    } catch (e) {
+                        addLog('err', `handleAuth 失败: ${e && e.message ? e.message : e}`);
+                        callback(e);
+                    }
+                })();
+            };
+        }
+
+        /* =========================================================
+         * 解析证书 Subject（用于 UI 展示）
+         * ========================================================= */
+        function quickSubjectFromPem(pem) {
+            try {
+                const bin = atob(pem.replace(/-----[^-]+-----/g, '').replace(/\s+/g, ''));
+                const buf = new Uint8Array(bin.length);
+                for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+                function readTLV(b, o) {
+                    const start = o;
+                    const tag = b[o++];
+                    let len = b[o++];
+                    if (len & 0x80) {
+                        const n = len & 0x7f; len = 0;
+                        for (let i = 0; i < n; i++) len = (len << 8) | b[o++];
+                    }
+                    return { tag, valueStart: o, valueEnd: o + len, rawStart: start, rawEnd: o + len };
+                }
+                const cert = readTLV(buf, 0);
+                const tbs  = readTLV(buf, cert.valueStart);
+                let off = tbs.valueStart;
+                if (buf[off] === 0xa0) off = readTLV(buf, off).rawEnd;
+                off = readTLV(buf, off).rawEnd;
+                off = readTLV(buf, off).rawEnd;
+                off = readTLV(buf, off).rawEnd;
+                off = readTLV(buf, off).rawEnd;
+                const subject = readTLV(buf, off);
+                const OID_SHORT = { '2.5.4.3':'CN','2.5.4.6':'C','2.5.4.7':'L','2.5.4.8':'ST','2.5.4.10':'O','2.5.4.11':'OU' };
+                function decodeOid(b, tlv) {
+                    const bytes = b.subarray(tlv.valueStart, tlv.valueEnd);
+                    const parts = []; let v = 0;
+                    for (let i = 0; i < bytes.length; i++) {
+                        v = (v << 7) | (bytes[i] & 0x7f);
+                        if (!(bytes[i] & 0x80)) { parts.push(v); v = 0; }
+                    }
+                    if (parts.length) {
+                        const first = parts[0];
+                        const a = first < 40 ? 0 : first < 80 ? 1 : 2;
+                        parts[0] = a; parts.splice(1, 0, first - a * 40);
+                    }
+                    return parts.join('.');
+                }
+                function decodeString(tag, bytes) {
+                    if (tag === 0x1e) {
+                        let s = '';
+                        for (let i = 0; i + 1 < bytes.length; i += 2) s += String.fromCharCode((bytes[i] << 8) | bytes[i + 1]);
+                        return s;
+                    }
+                    return new TextDecoder().decode(bytes);
+                }
+                const attrs = [];
+                let o = subject.valueStart;
+                while (o < subject.valueEnd) {
+                    const rdn = readTLV(buf, o);
+                    let ao = rdn.valueStart;
+                    while (ao < rdn.valueEnd) {
+                        const atv = readTLV(buf, ao);
+                        const oidTlv = readTLV(buf, atv.valueStart);
+                        const valTlv = readTLV(buf, oidTlv.rawEnd);
+                        attrs.push({
+                            oid: decodeOid(buf, oidTlv),
+                            value: decodeString(valTlv.tag, buf.subarray(valTlv.valueStart, valTlv.valueEnd)),
+                        });
+                        ao = atv.rawEnd;
+                    }
+                    o = rdn.rawEnd;
+                }
+                return attrs.map(a => `${OID_SHORT[a.oid] || a.oid}=${a.value}`).join(', ');
+            } catch (e) {
+                return '';
+            }
+        }
+
+        /* =========================================================
+         * 组装认证令牌：证书链 + 数字签名 → base64url（Sec-WebSocket-Protocol 方式）
+         * ========================================================= */
+        async function buildAuthToken(clientId) {
+            if (!window.crypto || !window.crypto.subtle) {
+                throw new Error('当前环境不支持 Web Crypto API（需要 HTTPS 或 localhost）');
+            }
+
+            const [leafRes, interRes, topRes] = await Promise.all([
+                dbGetWithFallback(CERT_KEYS.leaf),
+                dbGetWithFallback(CERT_KEYS.inter),
+                dbGetWithFallback(CERT_KEYS.top),
+            ]);
+
+            const leaf  = leafRes.record;
+            const inter = interRes.record;
+            const top   = topRes.record;
+
+            if (!leaf || !leaf.privateKey) {
+                throw new Error('未找到叶子证书私钥。请先在「密钥与 CSR 生成器」页面生成并保存叶子证书');
+            }
+            if (!leaf.certPem) {
+                throw new Error('叶子证书尚未签发。请先在证书页面完成「用本机 2 级密钥签发证书」');
+            }
+
+            const warnings = [];
+            if (!inter || !inter.certPem) warnings.push('缺少 2 级 CA 证书');
+            if (!top   || !top.certPem)   warnings.push('缺少 1 级 CA 证书');
+
+            const ts = new Date().toISOString();
+            const payload = `${clientId}|${ts}`;
+            const payloadBytes = new TextEncoder().encode(payload);
+
+            const sigRaw = new Uint8Array(
+                await crypto.subtle.sign(
+                    { name: 'ECDSA', hash: 'SHA-384' },
+                    leaf.privateKey,
+                    payloadBytes
+                )
+            );
+
+            const chainDer = [pemToDerBytes(leaf.certPem)];
+            if (inter && inter.certPem) chainDer.push(pemToDerBytes(inter.certPem));
+            if (top   && top.certPem)   chainDer.push(pemToDerBytes(top.certPem));
+
+            const chainB64uList = chainDer.map(bytesToBase64url);
+
+            const token = {
+                v: 1,
+                alg: 'ECDSA-P384-SHA384',
+                ts,
+                cid: clientId,
+                payload,
+                sig: bytesToBase64url(sigRaw),
+                chain: chainB64uList,
+            };
+
+            const tokenJson = new TextEncoder().encode(JSON.stringify(token));
+            const tokenB64u = bytesToBase64url(tokenJson);
+
+            return {
+                tokenB64u,
+                payload,
+                chainLength: chainDer.length,
+                chainB64uList,
+                warnings,
+                tokenBytes: tokenB64u.length,
+                leafSubject: quickSubjectFromPem(leaf.certPem),
+                sources: {
+                    leaf:  leafRes.storeName,
+                    inter: interRes.storeName,
+                    top:   topRes.storeName,
+                },
+            };
+        }
+
+        const app = createApp({
+            setup() {
+                const mqMobile = window.matchMedia('(max-width: 768px)');
+                const isMobile = ref(mqMobile.matches);
+
+                const collapsed = ref(false);
+                const drawerOpen = ref(false);
+                const selectedKeys = ref(['overview']);
+
+                const toggleMenu = () => {
+                    if (isMobile.value) drawerOpen.value = !drawerOpen.value;
+                    else collapsed.value = !collapsed.value;
+                };
+
+                const connectForm = reactive({
+                    url: 'wss://mqtt-browser.wator.xyz/mqtt',
+                    clientId: 'iot_dash_' + Math.random().toString(16).slice(2, 10),
+                    username: '',
+                    password: '',
+                    subTopic: 'iot/demo/sensor/data',
+                    pubTopic: 'iot/demo/sensor/control',
+                    sessionExpiryInterval: 0,
+                });
+
+                const wsConfig = reactive({
+                    extraQuery: '',
+                    rejectUnauthorized: true,
+                    appendCertsAsProtocols: true,
+                    // ★ 新增：MQTT 5 AUTH 挑战-响应
+                    enableHandleAuth: true,
+                });
+
+                const certStatus = reactive({
+                    loading: false,
+                    leafReady: false,
+                    interReady: false,
+                    topReady: false,
+                    leafSubject: '',
+                    interSubject: '',
+                    topSubject: '',
+                    leafSource: '',
+                    interSource: '',
+                    topSource: '',
+                    error: '',
+                });
+
+                const lastTokenBytes = ref(0);
+                const lastCertProtocols = ref([]);
+                const lastProtocolBytes = ref(0);
+                const signPreviewPayload = ref('');
+
+                /* =========================================================
+                 * 签名有效期 + 自动重连调度
+                 * ========================================================= */
+                const TOKEN_MAX_AGE_MS = 4 * 60 * 1000;
+                const RECONNECT_DELAY_MS = 4000;
+
+                let cachedProtocols = null;
+                let lastSignAt = 0;
+                let reconnectTimer = null;
+                let manualClose = false;
+
+                const clearReconnectTimer = () => {
+                    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+                };
+
+                const sourceLabel = (store) => {
+                    if (!store) return '';
+                    return store.includes('leader') ? 'leader' : 'follower';
+                };
+                const sourceColor = (store) => {
+                    if (!store) return 'default';
+                    return store.includes('leader') ? 'blue' : 'green';
+                };
+
+                const refreshCertStatus = async () => {
+                    certStatus.loading = true;
+                    certStatus.error = '';
+                    try {
+                        const [leafRes, interRes, topRes] = await Promise.all([
+                            dbGetWithFallback(CERT_KEYS.leaf).catch(() => ({ record: null, storeName: null })),
+                            dbGetWithFallback(CERT_KEYS.inter).catch(() => ({ record: null, storeName: null })),
+                            dbGetWithFallback(CERT_KEYS.top).catch(() => ({ record: null, storeName: null })),
+                        ]);
+
+                        const leaf  = leafRes.record;
+                        const inter = interRes.record;
+                        const top   = topRes.record;
+
+                        certStatus.leafReady  = !!(leaf && leaf.privateKey && leaf.certPem);
+                        certStatus.interReady = !!(inter && inter.certPem);
+                        certStatus.topReady   = !!(top && top.certPem);
+
+                        certStatus.leafSubject  = leaf  && leaf.certPem  ? (quickSubjectFromPem(leaf.certPem)  || '(证书已存在)') : '';
+                        certStatus.interSubject = inter && inter.certPem ? (quickSubjectFromPem(inter.certPem) || '(证书已存在)') : '';
+                        certStatus.topSubject   = top   && top.certPem   ? (quickSubjectFromPem(top.certPem)   || '(证书已存在)') : '';
+
+                        certStatus.leafSource  = certStatus.leafReady  ? (leafRes.storeName  || '') : '';
+                        certStatus.interSource = certStatus.interReady ? (interRes.storeName || '') : '';
+                        certStatus.topSource   = certStatus.topReady   ? (topRes.storeName   || '') : '';
+
+                        if (!certStatus.leafReady) {
+                            certStatus.error = '叶子证书/私钥未就绪，无法生成认证令牌。请先在「密钥与 CSR 生成器」页面完成叶子证书的生成与签发（leader 或 follower store 均可）。';
+                        } else if (!certStatus.interReady || !certStatus.topReady) {
+                            certStatus.error = '证书链不完整，后端验证时可能失败。建议先在证书页面补齐 2 级/1 级 CA 证书。';
+                        }
+                    } catch (e) {
+                        certStatus.error = 'IndexedDB 读取失败：' + (e && e.message ? e.message : e);
+                    } finally {
+                        certStatus.loading = false;
+                    }
+                };
+
+                /* =========================================================
+                 * 传输层：WebSocket 端点与选项
+                 * ========================================================= */
+                const buildWsEndpoint = () => {
+                    let url = String(connectForm.url || '').trim();
+                    url = url.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://');
+                    const extra = String(wsConfig.extraQuery || '').replace(/^\?/, '');
+                    if (extra) {
+                        const sep = url.includes('?') ? '&' : '?';
+                        url = `${url}${sep}${extra}`;
+                    }
+                    return { url, secure: /^wss:\/\//i.test(url) };
+                };
+
+                const buildWsProtocols = async () => {
+                    const protocols = ['mqtt'];
+                    let totalBytes = 'mqtt'.length;
+                    let certProtocols = [];
+
+                    try {
+                        const auth = await buildAuthToken(connectForm.clientId);
+
+                        const authProto = 'auth.' + auth.tokenB64u;
+                        protocols.push(authProto);
+                        totalBytes += authProto.length;
+                        lastTokenBytes.value = auth.tokenBytes;
+                        signPreviewPayload.value = auth.payload;
+
+                        if (wsConfig.appendCertsAsProtocols && auth.chainB64uList && auth.chainB64uList.length) {
+                            const labels = ['leaf', 'ca2', 'ca1'];
+                            auth.chainB64uList.forEach((b64u, idx) => {
+                                const name = 'cert-' + (labels[idx] || (idx + 1));
+                                const proto = name + '.' + b64u;
+                                protocols.push(proto);
+                                totalBytes += proto.length;
+                                certProtocols.push({ name, bytes: proto.length });
+                            });
+                        }
+                        lastCertProtocols.value = certProtocols;
+                        lastProtocolBytes.value = totalBytes;
+
+                        lastSignAt = Date.now();
+                        addLog('info', `签名完成于 ${dayjs(lastSignAt).format('HH:mm:ss')}（有效期 3 分钟）`);
+
+                        addLog('info', `已用叶子私钥签名并附加证书链（${auth.chainLength} 张，token 约 ${auth.tokenBytes} 字节）`);
+                        if (certProtocols.length) {
+                            addLog('info', `证书链子协议：${certProtocols.map(p => `${p.name}(${p.bytes}B)`).join('，')}`);
+                        }
+                        addLog('info', `Sec-WebSocket-Protocol 合计约 ${totalBytes} 字节`);
+
+                        const srcParts = [];
+                        if (auth.sources.leaf)  srcParts.push(`叶子=${sourceLabel(auth.sources.leaf)}`);
+                        if (auth.sources.inter) srcParts.push(`2级CA=${sourceLabel(auth.sources.inter)}`);
+                        if (auth.sources.top)   srcParts.push(`1级CA=${sourceLabel(auth.sources.top)}`);
+                        if (srcParts.length) addLog('info', `证书来源：${srcParts.join('，')}`);
+
+                        addLog('info', `签名载荷: ${auth.payload}`);
+                        if (auth.warnings.length) {
+                            addLog('err', `证书链不完整：${auth.warnings.join('；')}`);
+                        }
+                    } catch (e) {
+                        lastSignAt = 0;
+                        lastTokenBytes.value = 0;
+                        lastCertProtocols.value = [];
+                        lastProtocolBytes.value = 'mqtt'.length;
+                        signPreviewPayload.value = '';
+                        addLog('err', `认证令牌生成失败：${e && e.message ? e.message : e}`);
+                        addLog('err', '本次连接将退化为匿名（仅 mqtt 子协议），后端若要求认证会被拒绝');
+                    }
+
+                    return protocols;
+                };
+
+                /* =========================================================
+                 * 协议层：MQTT 5 选项（含 Enhanced Authentication）
+                 * ========================================================= */
+                const buildMqttOptions = (certBundle) => {
+                    const options = {
+                        protocolVersion: 5,
+                        clean: connectForm.sessionExpiryInterval === 0,
+                        connectTimeout: 8000,
+                        reconnectPeriod: 0,
+                        clientId: connectForm.clientId,
+                        properties: {
+                            sessionExpiryInterval: Number(connectForm.sessionExpiryInterval) || 0,
+                            receiveMaximum: 100,
+                        },
+                    };
+
+                    // ★ Enhanced Authentication：CONNECT 携带 authenticationMethod / authenticationData
+                    if (wsConfig.enableHandleAuth && certBundle) {
+                        options.properties.authenticationMethod = 'certchain';
+                        options.properties.authenticationData = toMqttBinary(certBundle.chainPem);
+                    }
+
+                    if (connectForm.username) options.username = connectForm.username;
+                    if (connectForm.password) options.password = connectForm.password;
+                    return options;
+                };
+
+                const connected = ref(false);
+                const connecting = ref(false);
+                let mqttClient = null;
+
+                const logs = reactive([]);
+                const summary = reactive({ online: 0, offline: 0, alerts: 0, throughput: 0 });
+
+                const timeLabels = ref([]);
+                const tempData = ref([]);
+                const humData = ref([]);
+
+                const devices = reactive([]);
+                const alerts = reactive([]);
+
+                const pubMessage = ref('{"cmd":"led","value":1}');
+
+                const statusColor = (s) => ({ online: 'green', warning: 'orange', offline: 'red' }[s] || 'default');
+                const statusText  = (s) => ({ online: '在线', warning: '告警', offline: '离线' }[s] || s);
+                const levelColor  = (l) => ({ critical: 'red', warning: 'orange', info: 'blue' }[l] || 'default');
+                const levelText   = (l) => ({ critical: '严重', warning: '警告', info: '提示' }[l] || l);
+
+                const addLog = (type, text) => {
+                    logs.push({ key: Date.now() + Math.random(), time: dayjs().format('HH:mm:ss'), type, text });
+                    if (logs.length > 200) logs.shift();
+                };
+
+                const lineRef = ref(null);
+                const donutRef = ref(null);
+                let lineChart = null;
+                let donutChart = null;
+
+                const lineOption = () => {
+                    const mobile = isMobile.value;
+                    return {
+                        tooltip: { trigger: 'axis', confine: true },
+                        legend: mobile
+                            ? { data: ['温度 (°C)', '湿度 (%)'], top: 0, itemWidth: 14, itemHeight: 8 }
+                            : { data: ['温度 (°C)', '湿度 (%)'], top: 0 },
+                        grid: mobile
+                            ? { left: 40, right: 44, top: 44, bottom: 26 }
+                            : { left: 46, right: 52, top: 44, bottom: 30 },
+                        xAxis: {
+                            type: 'category', boundaryGap: false, data: timeLabels.value,
+                            axisLabel: mobile
+                                ? { fontSize: 10, color: '#8c8c8c', hideOverlap: true }
+                                : { fontSize: 11, color: '#8c8c8c' },
+                        },
+                        yAxis: mobile
+                            ? [
+                                { type: 'value', name: '°C', min: 15, max: 40, nameTextStyle: { color: '#8c8c8c', fontSize: 10 }, axisLabel: { fontSize: 10 }, splitLine: { lineStyle: { type: 'dashed' } } },
+                                { type: 'value', name: '%',  min: 30, max: 80, nameTextStyle: { color: '#8c8c8c', fontSize: 10 }, axisLabel: { fontSize: 10 }, splitLine: { show: false } },
+                              ]
+                            : [
+                                { type: 'value', name: '°C', min: 15, max: 40, nameTextStyle: { color: '#8c8c8c' }, splitLine: { lineStyle: { type: 'dashed' } } },
+                                { type: 'value', name: '%',  min: 30, max: 80, nameTextStyle: { color: '#8c8c8c' }, splitLine: { show: false } },
+                              ],
+                        series: [
+                            {
+                                name: '温度 (°C)', type: 'line', smooth: true, symbol: 'none',
+                                data: tempData.value,
+                                lineStyle: { width: 2, color: '#fa541c' },
+                                itemStyle: { color: '#fa541c' },
+                                areaStyle: { color: 'rgba(250,84,28,0.10)' },
+                            },
+                            {
+                                name: '湿度 (%)', type: 'line', smooth: true, symbol: 'none', yAxisIndex: 1,
+                                data: humData.value,
+                                lineStyle: { width: 2, color: '#1677ff' },
+                                itemStyle: { color: '#1677ff' },
+                                areaStyle: { color: 'rgba(22,119,255,0.10)' },
+                            },
+                        ],
+                    };
+                };
+
+                const donutOption = () => {
+                    const total = summary.online + summary.offline;
+                    const rate = total ? ((summary.online / total) * 100).toFixed(1) : '0.0';
+                    return {
+                        tooltip: { trigger: 'item', formatter: '{b}: {c} 台 ({d}%)', confine: true },
+                        legend: { bottom: 0, icon: 'circle', itemWidth: 8, itemHeight: 8 },
+                        title: {
+                            text: rate + '%', subtext: '在线率', left: 'center',
+                            top: isMobile.value ? '32%' : '34%',
+                            textStyle: { fontSize: isMobile.value ? 22 : 26, fontWeight: 600, color: '#1f1f1f' },
+                            subtextStyle: { fontSize: 12, color: '#8c8c8c' },
+                        },
+                        series: [{
+                            type: 'pie', radius: ['58%', '78%'], center: ['50%', '44%'],
+                            avoidLabelOverlap: false,
+                            label: { show: false }, labelLine: { show: false },
+                            data: [
+                                { value: summary.online || 1,  name: '在线', itemStyle: { color: '#52c41a' } },
+                                { value: summary.offline, name: '离线', itemStyle: { color: '#ff4d4f' } },
+                            ],
+                        }],
+                    };
+                };
+
+                let rafId = null;
+                const handleResize = () => {
+                    if (rafId) return;
+                    rafId = requestAnimationFrame(() => {
+                        rafId = null;
+                        if (lineChart) lineChart.resize();
+                        if (donutChart) donutChart.resize();
+                    });
+                };
+
+                const onMediaChange = (e) => {
+                    isMobile.value = e.matches;
+                    if (!e.matches) drawerOpen.value = false;
+                    nextTick(() => {
+                        if (lineChart) lineChart.setOption(lineOption(), true);
+                        if (donutChart) donutChart.setOption(donutOption(), true);
+                        setTimeout(handleResize, 60);
+                    });
+                };
+
+                /* =========================================================
+                 * 自动重连调度
+                 * ========================================================= */
+                const scheduleReconnect = () => {
+                    if (manualClose || reconnectTimer) return;
+                    connecting.value = true;
+                    reconnectTimer = setTimeout(() => {
+                        reconnectTimer = null;
+                        if (manualClose) return;
+                        connectMQTT();
+                    }, RECONNECT_DELAY_MS);
+                };
+
+                /* =========================================================
+                 * 连接
+                 * ========================================================= */
+                const connectMQTT = async () => {
+                    manualClose = false;
+                    clearReconnectTimer();
+
+                    if (mqttClient) {
+                        const old = mqttClient;
+                        mqttClient = null;
+                        try { old.end(true); } catch (e) { /* ignore */ }
+                    }
+
+                    connected.value = false;
+                    connecting.value = true;
+
+                    const { url: wsUrl, secure } = buildWsEndpoint();
+
+                    const tokenAge = lastSignAt ? Date.now() - lastSignAt : Infinity;
+                    const tokenFresh = cachedProtocols && tokenAge <= TOKEN_MAX_AGE_MS;
+
+                    let protocols;
+                    if (tokenFresh) {
+                        protocols = cachedProtocols;
+                        addLog('info', `复用 ${Math.round(tokenAge / 1000)} 秒前的签名（未超过 180 秒，无需重签）`);
+                    } else {
+                        if (lastSignAt) {
+                            addLog('info', `签名已过期（${Math.round(tokenAge / 1000)} 秒 > 180 秒），重新签名`);
+                        } else {
+                            addLog('info', '首次连接：生成签名');
+                        }
+                        protocols = await buildWsProtocols();
+                        cachedProtocols = protocols;
+
+                        if (manualClose) { connecting.value = false; return; }
+                    }
+
+                    /* ★ 加载客户端证书链，用于 CONNECT / handleAuth */
+                    let certBundle = null;
+                    if (wsConfig.enableHandleAuth) {
+                        try {
+                            certBundle = await loadCertBundle();
+                            addLog('info', `已加载客户端证书链（${certBundle.chainPartCount} 段）用于 MQTT 5 AUTH`);
+                        } catch (e) {
+                            addLog('err', `加载客户端证书失败: ${e && e.message ? e.message : e}（将跳过 AUTH 认证）`);
+                        }
+                        if (manualClose) { connecting.value = false; return; }
+                    }
+
+                    const mqttPart = buildMqttOptions(certBundle);
+
+                    const options = {
+                        ...mqttPart,
+                        createWebsocket: (_url, _defaultSubProtocols, _wsOpts) => {
+                            return new WebSocket(_url, protocols);
+                        },
+                    };
+
+                    addLog('info', `正在连接 ${secure ? 'WSS' : 'WS'} 端点 ${wsUrl} …（MQTT ${mqttPart.protocolVersion}）`);
+                    addLog('info', `createWebsocket 将发送 ${protocols.length} 个子协议：` +
+                        protocols.map(p => p.length > 40 ? p.slice(0, 20) + '…' + p.slice(-8) : p).join(', '));
+                    console.log('connectMQTT::options:=<', options, '>');
+
+                    const client = mqtt.connect(wsUrl, options);
+                    mqttClient = client;
+
+                    /* ★ 安装 handleAuth（必须在 AUTH 报文到达前） */
+                    if (certBundle && wsConfig.enableHandleAuth) {
+                        installHandleAuth(client, certBundle, addLog);
+                    }
+
+                    client.on('connect', (connack) => {
+                        if (mqttClient !== client) return;
+                        connected.value = true;
+                        connecting.value = false;
+
+                        let negotiated = '';
+                        try {
+                            const stream = client.stream;
+                            if (stream && stream.protocol) negotiated = stream.protocol;
+                        } catch (e) { /* ignore */ }
+
+                        const reasonCode = connack && connack.reasonCode !== undefined ? connack.reasonCode : '—';
+                        addLog('info', `MQTT 5 连接成功（${secure ? 'WSS' : 'WS'}）`
+                            + `，CONNACK reasonCode=${reasonCode}`
+                            + (negotiated ? `，协商子协议: ${negotiated}` : ''));
+
+                        if (connack && connack.properties) {
+                            const props = connack.properties;
+                            if (props.authenticationMethod) addLog('info', `Broker 认证方式: ${props.authenticationMethod}`);
+                            if (props.assignedClientIdentifier) addLog('info', `Broker 分配 ClientID: ${props.assignedClientIdentifier}`);
+                            if (props.serverKeepAlive !== undefined) addLog('info', `Broker 指定 KeepAlive: ${props.serverKeepAlive}s`);
+                            if (props.maximumQoS !== undefined) addLog('info', `Broker 支持的最大 QoS: ${props.maximumQoS}`);
+                            if (props.sessionExpiryInterval !== undefined) addLog('info', `会话过期: ${props.sessionExpiryInterval}s`);
+                        }
+
+                        client.subscribe(connectForm.subTopic, { qos: 0 }, (err, granted) => {
+                            if (err) {
+                                addLog('err', `订阅失败: ${err.message}`);
+                            } else {
+                                const reasons = Array.isArray(granted)
+                                    ? granted.map(g => `${g.topic}:${g.qos}`).join(', ')
+                                    : '';
+                                addLog('info', `已订阅 Topic: ${connectForm.subTopic}${reasons ? `（${reasons}）` : ''}`);
+                            }
+                        });
+                    });
+
+                    client.on('close', () => {
+                        if (mqttClient !== client) return;
+                        if (connected.value) addLog('err', 'MQTT 连接已断开');
+                        connected.value = false;
+
+                        if (manualClose) {
+                            connecting.value = false;
+                        } else {
+                            addLog('info', `${RECONNECT_DELAY_MS / 1000} 秒后自动重连（超 3 分钟将重新签名）…`);
+                            scheduleReconnect();
+                        }
+                    });
+
+                    client.on('error', (err) => {
+                        if (mqttClient !== client) return;
+                        const extra = err && err.code !== undefined ? ` (code=${err.code})` : '';
+                        addLog('err', `MQTT 错误: ${err.message}${extra}`);
+                    });
+
+                    client.on('message', (topic, payload, packet) => {
+                        let text;
+                        try { text = payload.toString(); }
+                        catch (e) { text = '[无法解析的 payload]'; }
+
+                        let userProps = '';
+                        if (packet && packet.properties && packet.properties.userProperties) {
+                            const ups = packet.properties.userProperties;
+                            const list = Object.keys(ups).map(k => `${k}=${ups[k]}`);
+                            if (list.length) userProps = ` {${list.join(',')}}`;
+                        }
+                        addLog('recv', `[${topic}]${userProps} ${text}`);
+
+                        try {
+                            const data = JSON.parse(text);
+                            handleSensorData(topic, data);
+                        } catch (e) { /* 非 JSON */ }
+                    });
+                };
+
+                const disconnectMQTT = () => {
+                    manualClose = true;
+                    clearReconnectTimer();
+                    if (mqttClient) { mqttClient.end(true); mqttClient = null; }
+                    connected.value = false;
+                    connecting.value = false;
+                    addLog('info', '已主动断开连接');
+                };
+
+                const handleSensorData = (topic, data) => {
+                    const now = dayjs().format('HH:mm:ss');
+                    const temp = data.temperature ?? data.temp ?? data.t;
+                    const hum  = data.humidity ?? data.hum ?? data.h;
+
+                    if (temp !== undefined || hum !== undefined) {
+                        timeLabels.value.push(now);
+                        tempData.value.push(temp !== undefined ? Number(temp) : null);
+                        humData.value.push(hum !== undefined ? Number(hum) : null);
+
+                        if (timeLabels.value.length > 20) {
+                            timeLabels.value.shift();
+                            tempData.value.shift();
+                            humData.value.shift();
+                        }
+                        if (lineChart) {
+                            lineChart.setOption({
+                                xAxis: { data: timeLabels.value },
+                                series: [{ data: tempData.value }, { data: humData.value }],
+                            });
+                        }
+                        summary.throughput = Math.floor(Math.random() * 50) + 50;
+                    }
+
+                    if (data.deviceId || data.device_id) {
+                        const id = data.deviceId || data.device_id;
+                        const existing = devices.find((d) => d.id === id);
+                        if (existing) {
+                            if (temp !== undefined) existing.temp = Number(temp);
+                            if (hum !== undefined) existing.hum = Number(hum);
+                            existing.lastSeen = '刚刚';
+                            existing.status = data.status || existing.status;
+                        } else {
+                            devices.push({
+                                key: id, id,
+                                type: data.type || '传感器',
+                                location: data.location || '—',
+                                status: data.status || 'online',
+                                temp: temp !== undefined ? Number(temp) : null,
+                                hum: hum !== undefined ? Number(hum) : null,
+                                lastSeen: '刚刚',
+                            });
+                        }
+                        refreshSummary();
+                    }
+
+                    if (data.alert) {
+                        alerts.unshift({
+                            key: Date.now(),
+                            level: data.alertLevel || data.alert_level || 'info',
+                            device: data.deviceId || data.device_id || '—',
+                            message: data.alert,
+                            time: now,
+                        });
+                        if (alerts.length > 20) alerts.pop();
+                        summary.alerts = alerts.length;
+                    }
+                };
+
+                const refreshSummary = () => {
+                    const total = devices.length;
+                    const online = devices.filter((d) => d.status === 'online').length;
+                    summary.online = online;
+                    summary.offline = total - online;
+                    if (donutChart) donutChart.setOption(donutOption());
+                };
+
+                const publishMessage = () => {
+                    if (!mqttClient || !connected.value) {
+                        addLog('err', '未连接，无法发布');
+                        return;
+                    }
+                    const topic = connectForm.pubTopic;
+                    mqttClient.publish(topic, pubMessage.value, {
+                        qos: 0,
+                        properties: {
+                            userProperties: { source: 'iot-dashboard' },
+                            payloadFormatIndicator: true,
+                            contentType: 'application/json',
+                        },
+                    }, (err) => {
+                        if (err) addLog('err', `发布失败: ${err.message}`);
+                        else addLog('send', `[${topic}] ${pubMessage.value}`);
+                    });
+                };
+
+                let resizeObserver = null;
+
+                onMounted(async () => {
+                    lineChart = echarts.init(lineRef.value);
+                    lineChart.setOption(lineOption());
+
+                    donutChart = echarts.init(donutRef.value);
+                    donutChart.setOption(donutOption());
+
+                    window.addEventListener('resize', handleResize);
+                    window.addEventListener('orientationchange', handleResize);
+
+                    if (mqMobile.addEventListener) mqMobile.addEventListener('change', onMediaChange);
+                    else if (mqMobile.addListener) mqMobile.addListener(onMediaChange);
+
+                    if (window.ResizeObserver) {
+                        resizeObserver = new ResizeObserver(() => handleResize());
+                        if (lineRef.value) resizeObserver.observe(lineRef.value);
+                        if (donutRef.value) resizeObserver.observe(donutRef.value);
+                    }
+
+                    await refreshCertStatus();
+                    await connectMQTT();
+                });
+
+                onBeforeUnmount(() => {
+                    manualClose = true;
+                    clearReconnectTimer();
+
+                    window.removeEventListener('resize', handleResize);
+                    window.removeEventListener('orientationchange', handleResize);
+
+                    if (mqMobile.removeEventListener) mqMobile.removeEventListener('change', onMediaChange);
+                    else if (mqMobile.removeListener) mqMobile.removeListener(onMediaChange);
+
+                    if (resizeObserver) { resizeObserver.disconnect(); resizeObserver = null; }
+                    if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+
+                    if (lineChart) lineChart.dispose();
+                    if (donutChart) donutChart.dispose();
+                    if (mqttClient) mqttClient.end(true);
+                });
+
+                const columns = [
+                    { title: '设备 ID', dataIndex: 'id', key: 'id', width: 110 },
+                    { title: '类型', dataIndex: 'type', key: 'type' },
+                    { title: '位置', dataIndex: 'location', key: 'location' },
+                    {
+                        title: '状态', key: 'status', width: 100,
+                        render: ({ record }) =>
+                            h(antd.Tag, { color: statusColor(record.status) }, () => statusText(record.status)),
+                    },
+                    {
+                        title: '温度', key: 'temp', width: 90,
+                        render: ({ record }) => record.temp !== null
+                            ? `${record.temp} °C`
+                            : h('span', { style: 'color:#bfbfbf;' }, '—'),
+                    },
+                    {
+                        title: '湿度', key: 'hum', width: 90,
+                        render: ({ record }) => record.hum !== null
+                            ? `${record.hum} %`
+                            : h('span', { style: 'color:#bfbfbf;' }, '—'),
+                    },
+                    { title: '最后心跳', dataIndex: 'lastSeen', key: 'lastSeen', width: 110 },
+                ];
+
+                return {
+                    collapsed, drawerOpen, selectedKeys, toggleMenu, isMobile,
+                    connectForm, wsConfig,
+                    certStatus, refreshCertStatus,
+                    sourceLabel, sourceColor,
+                    lastTokenBytes, lastCertProtocols, lastProtocolBytes, signPreviewPayload,
+                    connected, connecting,
+                    logs, summary, devices, alerts, columns,
+                    pubMessage, lineRef, donutRef,
+                    statusColor, statusText, levelColor, levelText,
+                    connectMQTT, disconnectMQTT, publishMessage,
+                };
+            },
+        });
+
+        app.use(antd);
+        app.mount('#app');
+    </script>
+</body>
+</html>

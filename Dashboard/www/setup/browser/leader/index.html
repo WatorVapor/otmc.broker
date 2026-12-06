@@ -1,0 +1,2176 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#001529" />
+  <title>领头角色 OTMC Client 密钥与 CSR 生成器</title>
+
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/antdv-next@1.7.0/dist/reset.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/antdv-next@1.7.0/dist/antd.css" />
+
+  <style>
+    html, body { margin: 0; padding: 0; }
+    body {
+      background: #f0f2f5;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      -webkit-text-size-adjust: 100%;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .logo {
+      height: 64px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
+    .page-header {
+      background: #001529;
+      color: #fff;
+      height: 64px;
+      padding: 0 16px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 17px;
+      font-weight: 600;
+    }
+    .page-header .collapse-btn {
+      color: #fff;
+      font-size: 18px;
+      padding: 0 8px;
+    }
+    .page-header .collapse-btn:hover {
+      color: #fff;
+      background: rgba(255, 255, 255, 0.12);
+    }
+
+    .page-content { max-width: 1120px; margin: 0 auto; padding: 24px; }
+
+    .section + .section { margin-top: 16px; }
+    .pem-block + .pem-block { margin-top: 20px; }
+    .pem-head {
+      display: flex; justify-content: space-between; align-items: center;
+      gap: 12px; flex-wrap: wrap; margin-bottom: 8px;
+    }
+    .pem-text {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important;
+      font-size: 12px !important;
+    }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .secure-box {
+      background: #f6ffed; border: 1px solid #b7eb8f; border-radius: 6px;
+      padding: 12px 16px; color: #135200;
+    }
+    .secure-box.ca { background: #fff2e8; border-color: #ffbb96; color: #612500; }
+
+    .cert-type-seg.ant-segmented {
+      padding: 6px !important;
+      background: #eef2f7 !important;
+      border-radius: 12px !important;
+    }
+    .cert-type-seg .ant-segmented-thumb { display: none !important; }
+    .cert-type-seg .ant-segmented-item {
+      border-radius: 8px !important;
+      margin: 0 2px !important;
+      transition: background .2s ease, box-shadow .2s ease, color .2s ease !important;
+    }
+    .cert-type-seg .ant-segmented-item-label {
+      padding: 6px 14px !important;
+      font-weight: 500 !important;
+      line-height: 1.5 !important;
+      transition: color .2s ease !important;
+    }
+    .cert-type-seg .ant-segmented-item:nth-child(1) { --c-main: #cf1322; --c-soft: #fff1f0; --c-edge: #ffccc7; }
+    .cert-type-seg .ant-segmented-item:nth-child(2) { --c-main: #d46b08; --c-soft: #fff7e6; --c-edge: #ffd591; }
+    .cert-type-seg .ant-segmented-item:nth-child(3) { --c-main: #0958d9; --c-soft: #e6f4ff; --c-edge: #91caff; }
+    .cert-type-seg .ant-segmented-item:not(.ant-segmented-item-selected) {
+      background: var(--c-soft) !important;
+      box-shadow: inset 0 0 0 1px var(--c-edge) !important;
+    }
+    .cert-type-seg .ant-segmented-item:not(.ant-segmented-item-selected) .ant-segmented-item-label {
+      color: var(--c-main) !important;
+    }
+    .cert-type-seg .ant-segmented-item:not(.ant-segmented-item-selected):hover {
+      box-shadow: inset 0 0 0 1px var(--c-main) !important;
+    }
+    .cert-type-seg .ant-segmented-item-selected {
+      background: var(--c-main) !important;
+      box-shadow: 0 3px 10px -2px var(--c-main) !important;
+    }
+    .cert-type-seg .ant-segmented-item-selected .ant-segmented-item-label {
+      color: #fff !important;
+      font-weight: 600 !important;
+    }
+
+    .type-hint {
+      margin: 0 0 16px;
+      padding: 10px 12px 10px 14px;
+      font-size: 13px;
+      line-height: 1.65;
+      border-left: 3px solid #d9d9d9;
+      border-radius: 0 8px 8px 0;
+      background: #f6f8fb;
+      color: rgba(0, 0, 0, .65);
+      transition: border-color .2s ease, background .2s ease, color .2s ease;
+    }
+    .type-hint.hint--space-top   { border-left-color: #cf1322; background: #fff8f7; color: #a8071a; }
+    .type-hint.hint--space-inter { border-left-color: #d46b08; background: #fffbf0; color: #ad4e00; }
+    .type-hint.hint--client-leaf { border-left-color: #0958d9; background: #f4f9ff; color: #003eb3; }
+
+    @media (max-width: 768px) {
+      .page-header { height: 56px; padding: 0 8px; font-size: 15px; gap: 4px; line-height: normal; }
+      .page-header .collapse-btn { font-size: 18px; padding: 0 6px; }
+      .page-content { padding: 12px 12px calc(12px + env(safe-area-inset-bottom)); }
+      .section + .section { margin-top: 12px; }
+      .pem-text { font-size: 11px !important; }
+      .ant-btn { min-height: 36px; }
+      .ant-alert { padding: 10px 12px; }
+      .cert-type-seg .ant-segmented-item-label { padding: 6px 8px !important; font-size: 13px !important; }
+    }
+    @media (max-width: 480px) { .page-header { font-size: 14px; } }
+  </style>
+</head>
+<body>
+
+<div id="app"></div>
+
+<script type="text/x-template" id="app-template">
+  <a-layout style="min-height: 100vh">
+    <a-layout-sider
+      v-if="!isMobile"
+      v-model:collapsed="collapsed"
+      collapsible
+      :trigger="null"
+      :width="208"
+      theme="dark"
+    >
+      <div class="logo">{{ collapsed ? '导航' : 'OTMC 导航' }}</div>
+      <a-menu theme="dark" mode="inline" :selected-keys="selectedKeys">
+        <a-menu-item key="overview"><a href="/" rel="noopener" style="display: block">🏠 首页</a></a-menu-item>
+        <a-menu-item key="setup"><a href="/setup" rel="noopener" style="display: block">⚙️ 设置</a></a-menu-item>
+      </a-menu>
+    </a-layout-sider>
+
+    <a-drawer
+      v-if="isMobile"
+      v-model:open="drawerOpen"
+      placement="left"
+      :width="230"
+      :closable="false"
+      :styles="{ body: { padding: 0, background: '#001529' } }"
+    >
+      <div class="logo">OTMC 导航</div>
+      <a-menu theme="dark" mode="inline" :selected-keys="selectedKeys" @click="drawerOpen = false">
+        <a-menu-item key="overview"><a href="/" rel="noopener" style="display: block">🏠 首页</a></a-menu-item>
+        <a-menu-item key="setup"><a href="/setup" rel="noopener" style="display: block">⚙️ 设置</a></a-menu-item>
+      </a-menu>
+    </a-drawer>
+
+    <a-layout>
+      <a-layout-header class="page-header">
+        <a-button type="text" class="collapse-btn" @click="toggleMenu">☰</a-button>
+        <span>领头角色 OTMC Client 密钥与 CSR 生成器</span>
+      </a-layout-header>
+
+      <a-layout-content>
+        <div class="page-content">
+
+          <a-alert
+            v-if="!cryptoOk" type="error" show-icon style="margin-bottom: 16px"
+            message="当前环境不支持 Web Crypto API（需要使用 HTTPS 或 localhost 访问）"
+          ></a-alert>
+          <a-alert
+            v-if="!indexedDbOk" type="error" show-icon style="margin-bottom: 16px"
+            :message="dbError || '当前环境不支持 IndexedDB，无法安全存储密钥'"
+          ></a-alert>
+
+          <a-card class="section" title="① 证书类型与 Subject (DN)">
+            <a-segmented
+              v-model:value="currentTypeKey"
+              :options="typeOptions"
+              block
+              class="cert-type-seg"
+              style="margin-bottom: 12px"
+              @change="onTypeChange"
+            />
+            <div class="type-hint" :class="`hint--${currentTypeKey}`">
+              {{ currentType.hint }}
+            </div>
+
+            <a-form layout="vertical">
+              <a-row :gutter="16">
+                <a-col :xs="24" :sm="12" :md="8" v-for="f in subjectFields" :key="f.key">
+                  <a-form-item :label="f.label">
+                    <a-input v-model:value="form[f.key]" :placeholder="f.placeholder" allow-clear />
+                  </a-form-item>
+                </a-col>
+              </a-row>
+            </a-form>
+
+            <a-descriptions :column="1" size="small" bordered>
+              <a-descriptions-item label="Subject 字符串">
+                <span class="mono">{{ subjectString || '(空)' }}</span>
+              </a-descriptions-item>
+              <a-descriptions-item label="密钥算法">
+                ECDSA P-384（secp384r1）· 签名摘要 SHA-384 · 私钥不可导出
+              </a-descriptions-item>
+              <a-descriptions-item label="证书用途">
+                <a-tag v-if="currentType.pathLen !== null" color="red">
+                  CA:TRUE · pathlen:{{ currentType.pathLen }} · 可签发下级证书
+                </a-tag>
+                <a-tag v-else color="blue">End-Entity · clientAuth</a-tag>
+              </a-descriptions-item>
+              <a-descriptions-item label="等价 openssl">
+                <span class="mono">
+                  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:secp384r1 -out {{ currentType.filePrefix }}.key
+                </span>
+              </a-descriptions-item>
+            </a-descriptions>
+          </a-card>
+
+          <a-card class="section" title="② 生成 / 存储 / 签发">
+            <a-space wrap>
+              <a-button type="primary" :loading="loading" :disabled="!cryptoOk || !indexedDbOk" @click="onGenerate">
+                生成密钥对与 CSR
+              </a-button>
+              <a-button :loading="loading" :disabled="!hasStored || !indexedDbOk" @click="onLoad">
+                从 IndexedDB 加载
+              </a-button>
+              <a-button
+                type="primary"
+                ghost
+                :loading="signing"
+                :disabled="!hasResult || !cryptoOk || (!currentType.remote && !indexedDbOk)"
+                @click="onSign"
+              >
+                {{ signButtonLabel }}
+              </a-button>
+              <a-button danger :disabled="(!hasStored && !hasResult) || !indexedDbOk" @click="onClear">
+                清除 IndexedDB 中的密钥
+              </a-button>
+            </a-space>
+
+            <a-typography-paragraph type="secondary" style="margin: 12px 0 0">
+              ⚠️ 私钥始终以<b>不可导出</b>模式生成并存入 IndexedDB，无法被浏览器导出为 .key 文件。
+              重新生成会<b>覆盖</b>当前证书类型已有的密钥，旧密钥将永久丢失，且无法恢复。
+            </a-typography-paragraph>
+
+            <a-typography-paragraph type="secondary" style="margin: 8px 0 0">
+              🔏 「{{ signButtonLabel }}」：
+              <template v-if="currentType.remote">
+                把 CSR 通过 HTTPS 提交到 OTMC 总服务器的签发接口，由服务器侧的
+                <span class="mono">client-broker-inter</span> 私钥签发 1 级 CA 证书。
+              </template>
+              <template v-else>
+                用本机 IndexedDB 中上级 CA（<span class="mono">{{ currentType.caName }}</span>）的不可导出私钥，
+                在浏览器内完成 X.509 v3 证书签发，签发后的证书会写回本类型的 IndexedDB 记录。
+              </template>
+            </a-typography-paragraph>
+          </a-card>
+
+          <a-card
+            v-if="currentTypeKey === 'space-inter'"
+            class="section"
+            title="为其他设备的叶子证书 CSR 签发（用本机 Space 2nd-Level CA）"
+          >
+            <a-alert
+              v-if="!hasStored"
+              type="warning"
+              show-icon
+              style="margin-bottom: 12px"
+              message="本机尚未保存 Space 2nd-Level CA 私钥，请先在上方「生成密钥对与 CSR」后再来签发。"
+            ></a-alert>
+
+            <a-form layout="vertical">
+              <a-form-item label="其他设备的叶子证书 CSR（PKCS#10 PEM）">
+                <a-textarea
+                  v-model:value="extCsrPem"
+                  :rows="7"
+                  class="pem-text"
+                  placeholder="-----BEGIN CERTIFICATE REQUEST-----&#10;...&#10;-----END CERTIFICATE REQUEST-----"
+                />
+              </a-form-item>
+            </a-form>
+
+            <a-space wrap style="margin-bottom: 12px">
+              <a-button :disabled="!extCsrPem.trim()" @click="onParseExtCsr(false)">解析并验证 CSR</a-button>
+              <a-button
+                type="primary"
+                :loading="extSigning"
+                :disabled="!extCsrInfo || !cryptoOk || !indexedDbOk || !hasStored"
+                @click="onSignExtCsr"
+              >
+                用本机 2 级 CA 签发该 CSR
+              </a-button>
+              <a-button :disabled="!extCsrPem && !extCertPem" @click="onClearExt">清空</a-button>
+            </a-space>
+
+            <a-alert
+              v-if="extCsrError" type="error" show-icon
+              :message="extCsrError" style="margin-bottom: 12px"
+            ></a-alert>
+
+            <a-descriptions v-if="extCsrInfo" :column="1" size="small" bordered style="margin-bottom: 12px">
+              <a-descriptions-item label="Subject">
+                <span class="mono">{{ extCsrInfo.subjectString || '(空)' }}</span>
+              </a-descriptions-item>
+              <a-descriptions-item label="公钥算法">
+                <span class="mono">{{ extCsrInfo.keyAlgLabel }}</span>
+              </a-descriptions-item>
+              <a-descriptions-item label="CSR 自签名校验">
+                <a-tag v-if="extCsrVerify === 'ok'" color="green">验证通过</a-tag>
+                <a-tag v-else-if="extCsrVerify === 'fail'" color="red">验证失败（CSR 可能被篡改）</a-tag>
+                <a-tag v-else-if="extCsrVerify === 'unsupported'" color="orange">算法不支持，未验证</a-tag>
+                <a-tag v-else>未验证</a-tag>
+              </a-descriptions-item>
+              <a-descriptions-item label="将签发的扩展">
+                <span class="mono">
+                  basicConstraints=critical,CA:FALSE；keyUsage=critical,digitalSignature；extendedKeyUsage=clientAuth
+                </span>
+              </a-descriptions-item>
+            </a-descriptions>
+
+            <div class="pem-block" v-if="extCertPem">
+              <div class="pem-head">
+                <span>
+                  <a-typography-text strong>已签发证书链（叶子 + 2 级 CA + 1 级 CA）</a-typography-text>
+                  <a-tag color="purple" style="margin-left: 8px">{{ extChainFileName }}</a-tag>
+                </span>
+                <a-space>
+                  <a-button size="small" @click="copyText(extCertChainPem || extCertPem)">复制证书链</a-button>
+                  <a-button size="small" @click="downloadFile(extChainFileName, extCertChainPem || extCertPem)">下载证书链</a-button>
+                </a-space>
+              </div>
+
+              <a-alert
+                v-if="extChainWarnings.length" type="warning" show-icon style="margin-bottom: 8px"
+              >
+                <template #message>
+                  <div>证书链不完整：</div>
+                  <div v-for="(w, i) in extChainWarnings" :key="i">· {{ w }}</div>
+                </template>
+              </a-alert>
+              <a-alert
+                v-else-if="extCertChainPem" type="success" show-icon style="margin-bottom: 8px"
+                message="证书链完整：叶子证书 → Space 2nd-Level CA → Space 1st-Level CA"
+              ></a-alert>
+
+              <a-descriptions :column="1" size="small" bordered style="margin-bottom: 8px">
+                <a-descriptions-item label="叶子证书 Serial">
+                  <span class="mono">{{ extCertMeta.serial || '-' }}</span>
+                </a-descriptions-item>
+                <a-descriptions-item label="叶子证书 Issuer">
+                  <span class="mono">{{ extCertMeta.issuer || '-' }}</span>
+                </a-descriptions-item>
+                <a-descriptions-item label="叶子证书有效期">
+                  <span class="mono">{{ extCertMeta.notBefore || '-' }} → {{ extCertMeta.notAfter || '-' }}</span>
+                </a-descriptions-item>
+                <a-descriptions-item label="链结构">
+                  <span class="mono">
+                    叶子证书
+                    <template v-if="extChainIncludes.inter"> → Space 2nd-Level CA</template>
+                    <template v-if="extChainIncludes.top"> → Space 1st-Level CA</template>
+                  </span>
+                </a-descriptions-item>
+              </a-descriptions>
+
+              <a-textarea :rows="18" :value="extCertChainPem || extCertPem" readonly class="pem-text" />
+
+              <a-divider style="margin: 12px 0 8px">单独操作叶子证书</a-divider>
+              <a-space wrap>
+                <a-button size="small" @click="copyText(extCertPem)">复制叶子证书</a-button>
+                <a-button size="small" @click="downloadFile(extCertFileName, extCertPem)">下载叶子证书</a-button>
+              </a-space>
+            </div>
+          </a-card>
+
+          <a-card v-if="hasResult" class="section" title="③ 结果">
+            <a-descriptions :column="2" size="small" bordered style="margin-bottom: 16px">
+              <a-descriptions-item label="证书类型">{{ currentType.label }}</a-descriptions-item>
+              <a-descriptions-item label="生成时间">{{ result.createdAt }}</a-descriptions-item>
+              <a-descriptions-item label="IndexedDB Record" :span="2">
+                <span class="mono">{{ dbName }} / {{ currentType.recordKey }}</span>
+              </a-descriptions-item>
+              <a-descriptions-item label="Subject" :span="2">
+                <span class="mono">{{ result.subject }}</span>
+              </a-descriptions-item>
+              <a-descriptions-item label="私钥类型" :span="2">
+                <a-tag color="green">不可导出（extractable=false）</a-tag>
+                <a-tag v-if="currentType.isCa" color="red" style="margin-left: 6px">CA 密钥</a-tag>
+              </a-descriptions-item>
+            </a-descriptions>
+
+            <div class="pem-block">
+              <div class="pem-head">
+                <span>
+                  <a-typography-text strong>私钥</a-typography-text>
+                  <a-tag color="green" style="margin-left: 8px">不可导出</a-tag>
+                  <a-tag v-if="currentType.isCa" color="red" style="margin-left: 4px">CA 密钥</a-tag>
+                </span>
+              </div>
+              <div class="secure-box" :class="{ ca: currentType.isCa }">
+                🔒 私钥为不可导出 CryptoKey，已安全存储在 IndexedDB 中。
+                浏览器拒绝任何 <span class="mono">exportKey()</span> 读取私钥明文的请求；
+                页面仅保留 <span class="mono">sign()</span> 签名能力。无法下载 .key 文件。
+                <template v-if="currentType.isCa">
+                  <br/>该密钥用于签发下级证书，请妥善保管 IndexedDB 所在浏览器配置。
+                </template>
+              </div>
+            </div>
+
+            <div class="pem-block" v-if="result.publicKeyPem">
+              <div class="pem-head">
+                <span>
+                  <a-typography-text strong>公钥 (SPKI)</a-typography-text>
+                  <a-tag color="blue" style="margin-left: 8px">{{ currentType.filePrefix }}.pub</a-tag>
+                </span>
+                <a-space>
+                  <a-button size="small" @click="copyText(result.publicKeyPem)">复制</a-button>
+                  <a-button size="small" @click="downloadFile(currentType.filePrefix + '.pub', result.publicKeyPem)">下载</a-button>
+                </a-space>
+              </div>
+              <a-textarea :rows="6" :value="result.publicKeyPem" readonly class="pem-text" />
+            </div>
+
+            <div class="pem-block" v-if="result.csrPem">
+              <div class="pem-head">
+                <span>
+                  <a-typography-text strong>CSR (PKCS#10 · SHA-384)</a-typography-text>
+                  <a-tag color="blue" style="margin-left: 8px">{{ currentType.filePrefix }}.csr</a-tag>
+                </span>
+                <a-space>
+                  <a-button size="small" @click="copyText(result.csrPem)">复制</a-button>
+                  <a-button size="small" @click="downloadFile(currentType.filePrefix + '.csr', result.csrPem)">下载</a-button>
+                </a-space>
+              </div>
+              <a-textarea :rows="7" :value="result.csrPem" readonly class="pem-text" />
+            </div>
+
+            <div class="pem-block" v-if="result.certPem">
+              <div class="pem-head">
+                <span>
+                  <a-typography-text strong>已签发证书 (X.509 v3)</a-typography-text>
+                  <a-tag color="purple" style="margin-left: 8px">{{ currentType.filePrefix }}.crt</a-tag>
+                  <a-tag v-if="result.certIsMock" color="orange" style="margin-left: 4px">MOCK</a-tag>
+                </span>
+                <a-space>
+                  <a-button size="small" @click="copyText(result.certPem)">复制</a-button>
+                  <a-button size="small" @click="downloadFile(currentType.filePrefix + '.crt', result.certPem)">下载</a-button>
+                </a-space>
+              </div>
+
+              <a-alert
+                v-if="result.certIsMock" type="warning" show-icon style="margin-bottom: 8px"
+                message="这是 dummy 服务端返回的占位证书，不是真实 X.509 结构。接入真实 OTMC 服务端后即可拿到有效证书。"
+              ></a-alert>
+
+              <a-descriptions :column="1" size="small" bordered style="margin-bottom: 8px">
+                <a-descriptions-item label="Serial">
+                  <span class="mono">{{ result.certSerial || '-' }}</span>
+                </a-descriptions-item>
+                <a-descriptions-item label="Issuer">
+                  <span class="mono">{{ result.certIssuer || '-' }}</span>
+                </a-descriptions-item>
+                <a-descriptions-item label="有效期">
+                  <span class="mono">{{ result.certNotBefore || '-' }} → {{ result.certNotAfter || '-' }}</span>
+                </a-descriptions-item>
+              </a-descriptions>
+
+              <a-textarea :rows="8" :value="result.certPem" readonly class="pem-text" />
+            </div>
+
+            <a-divider />
+
+            <a-collapse ghost>
+              <a-collapse-panel
+                key="1"
+                :header="`对应的 CA 签发命令（${currentType.caLabel} 签发）`"
+              >
+                <a-typography-paragraph type="secondary" style="margin: 0 0 8px">
+                  前置条件：CSR 与下列扩展文件保存在同一目录，签发 CA 的证书与私钥也在同一目录：
+                  <span class="mono">{{ currentType.caName }}.crt</span> /
+                  <span class="mono">{{ currentType.caName }}.key</span>
+                </a-typography-paragraph>
+
+                <a-typography-paragraph style="margin: 0 0 4px">
+                  扩展文件 <span class="mono">{{ currentType.filePrefix }}.ext</span>：
+                </a-typography-paragraph>
+                <pre class="mono" style="margin: 0 0 12px; white-space: pre-wrap">{{ currentType.extFile }}</pre>
+
+                <a-typography-paragraph style="margin: 0 0 4px">签发命令：</a-typography-paragraph>
+                <pre class="mono" style="margin:0; white-space:pre-wrap">{{ signCommand }}</pre>
+              </a-collapse-panel>
+            </a-collapse>
+
+            <a-typography-paragraph type="secondary" style="margin: 12px 0 0">
+              注意 1：CSR 本身不携带证书扩展。签发时请使用上方展示的
+              <span class="mono">{{ currentType.filePrefix }}.ext</span>
+              （{{ currentType.extDescription }}），与 bash 脚本保持一致。
+            </a-typography-paragraph>
+            <a-typography-paragraph type="secondary" style="margin: 0">
+              注意 2：从 IndexedDB 加载时会用私钥<b>重新签名</b>生成新的 CSR（ECDSA 签名具有随机性），
+              Subject 与公钥保持不变，新旧 CSR 均可被 CA 签发为等效证书。
+            </a-typography-paragraph>
+          </a-card>
+
+          <a-card class="section" title="④ 关于此安全方案的边界说明">
+            <a-typography-paragraph>
+              <b>适用场景</b>：私钥仅需在<b>当前浏览器内</b>完成签名操作，且不需要将 .key 文件分发给其他 MQTT 客户端。
+            </a-typography-paragraph>
+            <a-typography-paragraph>
+              <b>不适用场景</b>：需要把私钥交给 mosquitto_pub、mqtt.js（Node）、ESP32 等外部 MQTT 客户端。
+              本页面不提供私钥导出能力；这类场景请在服务器侧用 openssl 生成私钥与 CSR。
+            </a-typography-paragraph>
+            <a-typography-paragraph type="danger" style="margin-bottom: 0">
+              <b>威胁模型</b>：非导出密钥可防止私钥字节被 XSS 读取并外传；但恶意脚本仍可调用
+              <span class="mono">crypto.subtle.sign()</span> 对任意数据签名（“代理签名”）。
+              若你的应用需要抵抗此攻击，请使用 BFF 模式，由服务器持有私钥。
+              对于 <b>Space 1st/2nd-Level CA</b> 这类高价值密钥，更建议在离线/HSM 环境用 openssl 生成并保管。
+            </a-typography-paragraph>
+          </a-card>
+
+        </div>
+      </a-layout-content>
+    </a-layout>
+  </a-layout>
+</script>
+
+<script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.23/dayjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.23/plugin/customParseFormat.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.23/plugin/weekday.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.23/plugin/localeData.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.23/plugin/weekOfYear.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.23/plugin/weekYear.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.23/plugin/advancedFormat.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.23/plugin/quarterOfYear.js"></script>
+<script>
+  dayjs.extend(dayjs_plugin_customParseFormat);
+  dayjs.extend(dayjs_plugin_weekday);
+  dayjs.extend(dayjs_plugin_localeData);
+  dayjs.extend(dayjs_plugin_weekOfYear);
+  dayjs.extend(dayjs_plugin_weekYear);
+  dayjs.extend(dayjs_plugin_advancedFormat);
+  dayjs.extend(dayjs_plugin_quarterOfYear);
+</script>
+
+<script src="https://cdn.jsdelivr.net/npm/vue@3.5.44/dist/vue.global.prod.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/antdv-next@1.7.0/dist/antd.js"></script>
+
+<script>
+const { createApp, reactive, ref, computed, watch, onMounted, onBeforeUnmount } = Vue;
+
+const message = (antd && antd.message) || {
+  success: (m) => console.log('[success]', m),
+  error: (m) => console.error('[error]', m),
+  warning: (m) => console.warn('[warning]', m),
+  info: (m) => console.info('[info]', m),
+};
+
+const textEncoder = new TextEncoder();
+
+function concatBytes(...chunks) {
+  const total = chunks.reduce((n, c) => n + c.length, 0);
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) { out.set(c, off); off += c.length; }
+  return out;
+}
+
+function derLength(len) {
+  if (len < 0x80) return new Uint8Array([len]);
+  const tmp = [];
+  let n = len;
+  while (n > 0) { tmp.unshift(n & 0xff); n = Math.floor(n / 256); }
+  return new Uint8Array([0x80 | tmp.length, ...tmp]);
+}
+
+function tlv(tag, content) {
+  return concatBytes(new Uint8Array([tag]), derLength(content.length), content);
+}
+
+const derSequence = (...items) => tlv(0x30, concatBytes(...items));
+const derSet = (...items) => tlv(0x31, concatBytes(...items));
+
+function derInteger(bytes) {
+  let i = 0;
+  while (i < bytes.length - 1 && bytes[i] === 0) i++;
+  let v = bytes.subarray(i);
+  if (v[0] & 0x80) v = concatBytes(new Uint8Array([0x00]), v);
+  return tlv(0x02, v);
+}
+
+function derOid(oidStr) {
+  const parts = oidStr.split('.').map(Number);
+  const bytes = [40 * parts[0] + parts[1]];
+  for (let i = 2; i < parts.length; i++) {
+    let n = parts[i];
+    const buf = [n & 0x7f];
+    n = Math.floor(n / 128);
+    while (n > 0) { buf.unshift((n & 0x7f) | 0x80); n = Math.floor(n / 128); }
+    bytes.push(...buf);
+  }
+  return tlv(0x06, new Uint8Array(bytes));
+}
+
+const derUtf8 = (s) => tlv(0x0c, textEncoder.encode(s));
+const derBitString = (bytes) => tlv(0x03, concatBytes(new Uint8Array([0x00]), bytes));
+const derBool = (b) => tlv(0x01, new Uint8Array([b ? 0xff : 0x00]));
+const derOctetString = (bytes) => tlv(0x04, bytes);
+const derBitStringN = (bytes, unusedBits) =>
+  tlv(0x03, concatBytes(new Uint8Array([unusedBits]), bytes));
+
+function ecdsaRawToDer(raw) {
+  const half = raw.length / 2;
+  return derSequence(
+    derInteger(raw.subarray(0, half)),
+    derInteger(raw.subarray(half, half * 2))
+  );
+}
+
+function pemFromDer(der, label) {
+  let binary = '';
+  const CHUNK = 0x8000;
+  for (let i = 0; i < der.length; i += CHUNK) {
+    binary += String.fromCharCode.apply(null, der.subarray(i, i + CHUNK));
+  }
+  const b64 = btoa(binary);
+  const lines = (b64.match(/.{1,64}/g) || []).join('\n');
+  return `-----BEGIN ${label}-----\n${lines}\n-----END ${label}-----`;
+}
+
+/* ===== DER / X.509 解析工具 ===== */
+
+function readTLV(buf, offset) {
+  const start = offset;
+  const tag = buf[offset++];
+  let len = buf[offset++];
+  if (len & 0x80) {
+    const n = len & 0x7f;
+    len = 0;
+    for (let i = 0; i < n; i++) len = (len << 8) | buf[offset++];
+  }
+  const valueStart = offset;
+  const valueEnd = offset + len;
+  return { tag, len, valueStart, valueEnd, rawStart: start, rawEnd: valueEnd };
+}
+
+function decodeDerString(tag, bytes) {
+  if (tag === 0x1e) {
+    let s = '';
+    for (let i = 0; i + 1 < bytes.length; i += 2) {
+      s += String.fromCharCode((bytes[i] << 8) | bytes[i + 1]);
+    }
+    return s;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+function decodeOid(buf, tlv) {
+  const bytes = buf.subarray(tlv.valueStart, tlv.valueEnd);
+  const parts = [];
+  let v = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    v = (v << 7) | (bytes[i] & 0x7f);
+    if (!(bytes[i] & 0x80)) { parts.push(v); v = 0; }
+  }
+  if (parts.length) {
+    const first = parts[0];
+    const a = first < 40 ? 0 : first < 80 ? 1 : 2;
+    parts[0] = a;
+    parts.splice(1, 0, first - a * 40);
+  }
+  return parts.join('.');
+}
+
+const OID_SHORT = {
+  '2.5.4.3': 'CN', '2.5.4.6': 'C', '2.5.4.7': 'L',
+  '2.5.4.8': 'ST', '2.5.4.10': 'O', '2.5.4.11': 'OU',
+  '2.5.4.5': 'serialNumber', '1.2.840.113549.1.9.1': 'emailAddress',
+};
+
+function parseNameAttrs(buf, tlv) {
+  const attrs = [];
+  let off = tlv.valueStart;
+  while (off < tlv.valueEnd) {
+    const rdn = readTLV(buf, off);
+    let aoff = rdn.valueStart;
+    while (aoff < rdn.valueEnd) {
+      const atv = readTLV(buf, aoff);
+      const oidTlv = readTLV(buf, atv.valueStart);
+      const valTlv = readTLV(buf, oidTlv.rawEnd);
+      attrs.push({
+        oid: decodeOid(buf, oidTlv),
+        value: decodeDerString(valTlv.tag, buf.subarray(valTlv.valueStart, valTlv.valueEnd)),
+      });
+      aoff = atv.rawEnd;
+    }
+    off = rdn.rawEnd;
+  }
+  return attrs;
+}
+
+function formatNameAttrs(attrs) {
+  return attrs
+    .map((a) => `${OID_SHORT[a.oid] || a.oid}=${a.value}`)
+    .join(', ');
+}
+
+function parseDerTime(tag, str) {
+  let yyyy, mm, dd, hh, mi, ss;
+  if (tag === 0x17) {
+    const yy = parseInt(str.slice(0, 2), 10);
+    yyyy = String(yy >= 50 ? 1900 + yy : 2000 + yy);
+    mm = str.slice(2, 4); dd = str.slice(4, 6);
+    hh = str.slice(6, 8); mi = str.slice(8, 10); ss = str.slice(10, 12);
+  } else if (tag === 0x18) {
+    yyyy = str.slice(0, 4); mm = str.slice(4, 6); dd = str.slice(6, 8);
+    hh = str.slice(8, 10); mi = str.slice(10, 12); ss = str.slice(12, 14);
+  } else {
+    return str;
+  }
+  return `${yyyy}-${mm}-${dd} ${hh}:${mi}:${ss} UTC`;
+}
+
+function parseX509Pem(pem) {
+  const b64 = pem.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '');
+  const bin = atob(b64);
+  const buf = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+
+  const cert = readTLV(buf, 0);
+  const tbs  = readTLV(buf, cert.valueStart);
+
+  let off = tbs.valueStart;
+  if (buf[off] === 0xa0) off = readTLV(buf, off).rawEnd;
+
+  const serialTlv = readTLV(buf, off);
+  const serialBytes = buf.subarray(serialTlv.valueStart, serialTlv.valueEnd);
+  const serial = Array.from(serialBytes, (b) => b.toString(16).padStart(2, '0'))
+    .join(':').toUpperCase();
+  off = serialTlv.rawEnd;
+
+  off = readTLV(buf, off).rawEnd;
+
+  const issuerTlv = readTLV(buf, off);
+  const issuerAttrs = parseNameAttrs(buf, issuerTlv);
+  off = issuerTlv.rawEnd;
+
+  const validityTlv = readTLV(buf, off);
+  const nbTlv = readTLV(buf, validityTlv.valueStart);
+  const naTlv = readTLV(buf, nbTlv.rawEnd);
+  const notBefore = parseDerTime(nbTlv.tag,
+    new TextDecoder().decode(buf.subarray(nbTlv.valueStart, nbTlv.valueEnd)));
+  const notAfter  = parseDerTime(naTlv.tag,
+    new TextDecoder().decode(buf.subarray(naTlv.valueStart, naTlv.valueEnd)));
+  off = validityTlv.rawEnd;
+
+  const subjectTlv = readTLV(buf, off);
+  const subjectAttrs = parseNameAttrs(buf, subjectTlv);
+
+  return {
+    serial,
+    issuer:  formatNameAttrs(issuerAttrs),
+    subject: formatNameAttrs(subjectAttrs),
+    notBefore,
+    notAfter,
+  };
+}
+
+function toUint8Array(x) {
+  if (x instanceof Uint8Array) return x;
+  if (x instanceof ArrayBuffer) return new Uint8Array(x);
+  if (ArrayBuffer.isView(x)) return new Uint8Array(x.buffer, x.byteOffset, x.byteLength);
+  return new Uint8Array(x);
+}
+
+function fmtUTC(date) {
+  return date.toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' UTC');
+}
+
+const ATTR_OIDS = {
+  C: '2.5.4.6', ST: '2.5.4.8', L: '2.5.4.7',
+  O: '2.5.4.10', OU: '2.5.4.11', CN: '2.5.4.3',
+};
+const OID_ECDSA_WITH_SHA384 = '1.2.840.10045.4.3.3';
+
+const OID_BASIC_CONSTRAINTS  = '2.5.29.19';
+const OID_KEY_USAGE          = '2.5.29.15';
+const OID_EXT_KEY_USAGE      = '2.5.29.37';
+const OID_SUBJECT_KEY_ID     = '2.5.29.14';
+const OID_AUTHORITY_KEY_ID   = '2.5.29.35';
+const OID_CLIENT_AUTH        = '1.3.6.1.5.5.7.3.2';
+
+function nameFromAttrs(subjectAttrs) {
+  const rdnSeq = subjectAttrs
+    .filter((a) => a.value)
+    .map((a) => {
+      const oid = ATTR_OIDS[a.key];
+      if (!oid) throw new Error('不支持的 Subject 属性: ' + a.key);
+      return derSet(derSequence(derOid(oid), derUtf8(a.value)));
+    });
+  return derSequence(...rdnSeq);
+}
+
+function derTime(date) {
+  const pad = (n, w = 2) => String(n).padStart(w, '0');
+  const y = date.getUTCFullYear();
+  const body = pad(date.getUTCMonth() + 1) + pad(date.getUTCDate()) +
+               pad(date.getUTCHours()) + pad(date.getUTCMinutes()) +
+               pad(date.getUTCSeconds()) + 'Z';
+  if (y >= 1950 && y <= 2049) {
+    return tlv(0x17, textEncoder.encode(pad(y % 100) + body));
+  }
+  return tlv(0x18, textEncoder.encode(pad(y, 4) + body));
+}
+
+async function buildCsrPem(subjectAttrs, publicKeySpki, privateKey) {
+  const spki = toUint8Array(publicKeySpki);
+  const subject = nameFromAttrs(subjectAttrs);
+
+  const cri = derSequence(
+    derInteger(new Uint8Array([0x00])),
+    subject,
+    spki,
+    tlv(0xa0, new Uint8Array(0))
+  );
+
+  const rawSig = new Uint8Array(
+    await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-384' }, privateKey, cri)
+  );
+  const sigDer = ecdsaRawToDer(rawSig);
+
+  const csrDer = derSequence(
+    cri,
+    derSequence(derOid(OID_ECDSA_WITH_SHA384)),
+    derBitString(sigDer)
+  );
+
+  return pemFromDer(csrDer, 'CERTIFICATE REQUEST');
+}
+
+/* =========================================================================
+ * 【修复】新增两个辅助函数：
+ *   - extractBitStringContent：从 SPKI 里取 subjectPublicKey BIT STRING 的内容
+ *   - extractSkidFromCertPem：从一张证书 PEM 里直接读出它自己声明的 SKID
+ *
+ * 它们解决之前 SKI/AKI 与远端签发证书算法不一致的问题：
+ * 之前用的是 SHA-1(完整 SPKI)，远端/OpenSSL 用的是 SHA-1(BIT STRING 内容)。
+ * ========================================================================= */
+
+function extractBitStringContent(spkiDer) {
+  const buf = toUint8Array(spkiDer);
+  const spki = readTLV(buf, 0);
+  if (spki.tag !== 0x30) throw new Error('SPKI 不是 SEQUENCE');
+  const alg = readTLV(buf, spki.valueStart);
+  if (alg.tag !== 0x30) throw new Error('SPKI AlgorithmIdentifier 异常');
+  const bitStr = readTLV(buf, alg.rawEnd);
+  if (bitStr.tag !== 0x03) throw new Error('SPKI 缺少 BIT STRING');
+  return buf.slice(bitStr.valueStart + 1, bitStr.valueEnd); // 跳过 unusedBits
+}
+
+function extractSkidFromCertPem(certPem) {
+  const b64 = String(certPem)
+    .replace(/-----BEGIN [^-]+-----/g, '')
+    .replace(/-----END [^-]+-----/g, '')
+    .replace(/\s+/g, '');
+  const bin = atob(b64);
+  const der = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) der[i] = bin.charCodeAt(i);
+
+  const OID_SKID = [0x06, 0x03, 0x55, 0x1D, 0x0E]; // 2.5.29.14
+  outer:
+  for (let i = 0; i < der.length - OID_SKID.length - 6; i++) {
+    for (let j = 0; j < OID_SKID.length; j++) {
+      if (der[i + j] !== OID_SKID[j]) continue outer;
+    }
+    let p = i + OID_SKID.length;
+    if (der[p] === 0x01 && der[p + 1] === 0x01) p += 3; // critical BOOLEAN
+    if (der[p] !== 0x04) continue;
+    p++;
+    let len1 = der[p++];
+    if (len1 & 0x80) {
+      const n = len1 & 0x7f;
+      len1 = 0;
+      for (let k = 0; k < n; k++) len1 = (len1 << 8) | der[p++];
+    }
+    if (der[p] !== 0x04) continue;
+    p++;
+    let len2 = der[p++];
+    if (len2 & 0x80) {
+      const n = len2 & 0x7f;
+      len2 = 0;
+      for (let k = 0; k < n; k++) len2 = (len2 << 8) | der[p++];
+    }
+    return der.slice(p, p + len2);
+  }
+  return null;
+}
+
+/**
+ * 签发自签名或上级签发的 X.509 v3 证书。
+ *
+ * issuerCertPem 是新增的可选参数。传入后会：
+ *   1) 直接从上级证书里提取它声明的 SKID 作为 AKID，不再自己重算；
+ *   2) 如果上级证书压根没有 SKID 扩展，则本证书也不输出 AKID 扩展。
+ * 这样能保证「下级.AKID == 上级.SKID」严格成立。
+ */
+async function issueCertificate({
+  subjectAttrs,
+  subjectDer: subjectDerOverride,
+  subjectSpki,
+  issuerAttrs,
+  issuerSpki,
+  issuerCertPem,
+  issuerPrivateKey,
+  isCa,
+  pathLen,
+}) {
+  const subjectDer = subjectDerOverride
+    ? toUint8Array(subjectDerOverride)
+    : nameFromAttrs(subjectAttrs);
+  const issuerDer = nameFromAttrs(issuerAttrs);
+  const spkiDer = toUint8Array(subjectSpki);
+
+  const serial = new Uint8Array(16);
+  crypto.getRandomValues(serial);
+  serial[0] &= 0x7f;
+  if (serial[0] === 0) serial[0] = 0x01;
+
+  const nowMs = Date.now();
+  const notBefore = new Date(nowMs - 60 * 1000);
+  const notAfter = new Date(nowMs + 36500 * 86400 * 1000);
+
+  const sigAlg = derSequence(derOid(OID_ECDSA_WITH_SHA384));
+
+  // 【修复】SKI：RFC 5280 §4.2.1.2 标准 —— SHA-1(subjectPublicKey BIT STRING)
+  const ski = new Uint8Array(
+    await crypto.subtle.digest('SHA-1', extractBitStringContent(spkiDer))
+  );
+
+  // 【修复】AKI：直接从 issuer 证书里提取它声明的 SKID
+  let aki = null;
+  if (issuerCertPem) {
+    try {
+      aki = extractSkidFromCertPem(issuerCertPem);
+    } catch (e) {
+      console.warn('从 issuer 证书提取 SKID 失败，将不输出 AKID 扩展', e);
+      aki = null;
+    }
+  }
+
+  const ext = (oid, critical, value) => derSequence(
+    ...(critical
+      ? [derOid(oid), derBool(true), derOctetString(value)]
+      : [derOid(oid), derOctetString(value)])
+  );
+
+  const exts = [];
+
+  exts.push(ext(
+    OID_BASIC_CONSTRAINTS,
+    true,
+    isCa
+      ? derSequence(derBool(true), derInteger(new Uint8Array([pathLen])))
+      : derSequence()
+  ));
+
+  exts.push(ext(
+    OID_KEY_USAGE,
+    true,
+    isCa
+      ? derBitStringN(new Uint8Array([0x06]), 1)
+      : derBitStringN(new Uint8Array([0x80]), 7)
+  ));
+
+  if (!isCa) {
+    exts.push(ext(OID_EXT_KEY_USAGE, false, derSequence(derOid(OID_CLIENT_AUTH))));
+  }
+
+  exts.push(ext(OID_SUBJECT_KEY_ID, false, derOctetString(ski)));
+
+  if (aki) {
+    exts.push(ext(OID_AUTHORITY_KEY_ID, false, derSequence(tlv(0x80, aki))));
+  }
+
+  const tbs = derSequence(
+    tlv(0xa0, derInteger(new Uint8Array([0x02]))),
+    derInteger(serial),
+    sigAlg,
+    issuerDer,
+    derSequence(derTime(notBefore), derTime(notAfter)),
+    subjectDer,
+    spkiDer,
+    tlv(0xa3, derSequence(...exts))
+  );
+
+  const rawSig = new Uint8Array(
+    await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-384' }, issuerPrivateKey, tbs)
+  );
+
+  const certDer = derSequence(tbs, sigAlg, derBitString(ecdsaRawToDer(rawSig)));
+
+  return {
+    pem: pemFromDer(certDer, 'CERTIFICATE'),
+    serial: Array.from(serial, (b) => b.toString(16).padStart(2, '0'))
+      .join(':').toUpperCase(),
+    notBefore: fmtUTC(notBefore),
+    notAfter: fmtUTC(notAfter),
+  };
+}
+
+/* ===== 外部 CSR 解析与验签 ===== */
+
+const OID_EC_PUBLIC_KEY  = '1.2.840.10045.2.1';
+const OID_RSA_PUBLIC_KEY = '1.2.840.113549.1.1.1';
+const OID_ED25519        = '1.3.101.112';
+
+const CURVE_OID_TO_NAME = {
+  '1.2.840.10045.3.1.7': 'P-256',
+  '1.3.132.0.34': 'P-384',
+  '1.3.132.0.35': 'P-521',
+};
+const CURVE_HALF_LEN = { 'P-256': 32, 'P-384': 48, 'P-521': 66 };
+
+const ECDSA_SIG_OID_TO_HASH = {
+  '1.2.840.10045.4.3.2': 'SHA-256',
+  '1.2.840.10045.4.3.3': 'SHA-384',
+  '1.2.840.10045.4.3.4': 'SHA-512',
+};
+const RSA_SIG_OID_TO_HASH = {
+  '1.2.840.113549.1.1.11': 'SHA-256',
+  '1.2.840.113549.1.1.12': 'SHA-384',
+  '1.2.840.113549.1.1.13': 'SHA-512',
+};
+
+function pemToDerBytes(pem) {
+  const b64 = String(pem)
+    .replace(/-----BEGIN [^-]+-----/g, '')
+    .replace(/-----END [^-]+-----/g, '')
+    .replace(/\s+/g, '');
+  if (!b64) throw new Error('PEM 内容为空');
+  let bin;
+  try { bin = atob(b64); }
+  catch (e) { throw new Error('PEM Base64 解码失败'); }
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function parseSpkiAlgorithm(spkiDer) {
+  const buf = toUint8Array(spkiDer);
+  const top = readTLV(buf, 0);
+  if (top.tag !== 0x30) throw new Error('SPKI 结构异常：缺少外层 SEQUENCE');
+  const alg = readTLV(buf, top.valueStart);
+  if (alg.tag !== 0x30) throw new Error('SPKI 结构异常：缺少 AlgorithmIdentifier');
+  const oidTlv = readTLV(buf, alg.valueStart);
+  if (oidTlv.tag !== 0x06) throw new Error('SPKI 结构异常：缺少算法 OID');
+
+  let paramsOid = null;
+  if (oidTlv.rawEnd < alg.valueEnd) {
+    const p = readTLV(buf, oidTlv.rawEnd);
+    if (p.tag === 0x06) paramsOid = decodeOid(buf, p);
+  }
+  return { oid: decodeOid(buf, oidTlv), paramsOid };
+}
+
+function describePublicKey(spkiDer) {
+  try {
+    const alg = parseSpkiAlgorithm(spkiDer);
+    if (alg.oid === OID_EC_PUBLIC_KEY) {
+      const curve = CURVE_OID_TO_NAME[alg.paramsOid] || alg.paramsOid || '未知曲线';
+      return 'ECDSA / ' + curve;
+    }
+    if (alg.oid === OID_RSA_PUBLIC_KEY) return 'RSA';
+    if (alg.oid === OID_ED25519) return 'Ed25519';
+    return 'OID ' + alg.oid;
+  } catch (e) {
+    return '未知';
+  }
+}
+
+function parseCsrPem(pem) {
+  const buf = pemToDerBytes(pem);
+  if (buf.length < 16) throw new Error('数据过短，不是有效的 CSR');
+
+  const top = readTLV(buf, 0);
+  if (top.tag !== 0x30) throw new Error('不是合法的 PKCS#10 结构（缺少外层 SEQUENCE）');
+
+  const cri = readTLV(buf, top.valueStart);
+  if (cri.tag !== 0x30) throw new Error('CSR 结构异常：缺少 CertificationRequestInfo');
+
+  let off = cri.valueStart;
+
+  const versionTlv = readTLV(buf, off);
+  if (versionTlv.tag !== 0x02) throw new Error('CSR 结构异常：版本字段不是 INTEGER');
+  off = versionTlv.rawEnd;
+
+  const subjectTlv = readTLV(buf, off);
+  if (subjectTlv.tag !== 0x30) throw new Error('CSR 结构异常：Subject 字段不是 SEQUENCE');
+  off = subjectTlv.rawEnd;
+
+  const spkiTlv = readTLV(buf, off);
+  if (spkiTlv.tag !== 0x30) throw new Error('CSR 结构异常：公钥字段不是 SEQUENCE');
+
+  const sigAlgTlv = readTLV(buf, cri.rawEnd);
+  if (sigAlgTlv.tag !== 0x30) throw new Error('CSR 结构异常：缺少签名算法');
+
+  const sigAlgOidTlv = readTLV(buf, sigAlgTlv.valueStart);
+  if (sigAlgOidTlv.tag !== 0x06) throw new Error('CSR 结构异常：缺少签名算法 OID');
+
+  const sigBitsTlv = readTLV(buf, sigAlgTlv.rawEnd);
+  if (sigBitsTlv.tag !== 0x03) throw new Error('CSR 结构异常：缺少签名 BIT STRING');
+  if (sigBitsTlv.valueEnd - sigBitsTlv.valueStart < 2) throw new Error('CSR 签名为空');
+
+  const subjectAttrs = parseNameAttrs(buf, subjectTlv);
+  const subjectString = formatNameAttrs(subjectAttrs);
+  const cnAttr = subjectAttrs.find((a) => a.oid === '2.5.4.3');
+  const spkiDer = buf.slice(spkiTlv.rawStart, spkiTlv.rawEnd);
+
+  return {
+    subjectAttrs,
+    subjectString,
+    cn: cnAttr ? cnAttr.value : '',
+    subjectDer: buf.slice(subjectTlv.rawStart, subjectTlv.rawEnd),
+    spkiDer,
+    criDer: buf.slice(cri.rawStart, cri.rawEnd),
+    sigAlgOid: decodeOid(buf, sigAlgOidTlv),
+    signature: buf.slice(sigBitsTlv.valueStart + 1, sigBitsTlv.valueEnd),
+    keyAlgLabel: describePublicKey(spkiDer),
+  };
+}
+
+function intToFixedBytes(bytes, len) {
+  let i = 0;
+  while (i < bytes.length - 1 && bytes[i] === 0) i++;
+  const v = bytes.subarray(i);
+  if (v.length > len) throw new Error('签名整数超出曲线长度');
+  const out = new Uint8Array(len);
+  out.set(v, len - v.length);
+  return out;
+}
+
+function ecdsaDerToRaw(der, halfLen) {
+  const buf = toUint8Array(der);
+  const seq = readTLV(buf, 0);
+  if (seq.tag !== 0x30) throw new Error('ECDSA 签名不是 SEQUENCE');
+  const rTlv = readTLV(buf, seq.valueStart);
+  if (rTlv.tag !== 0x02) throw new Error('ECDSA 签名 r 不是 INTEGER');
+  const sTlv = readTLV(buf, rTlv.rawEnd);
+  if (sTlv.tag !== 0x02) throw new Error('ECDSA 签名 s 不是 INTEGER');
+
+  const out = new Uint8Array(halfLen * 2);
+  out.set(intToFixedBytes(buf.subarray(rTlv.valueStart, rTlv.valueEnd), halfLen), 0);
+  out.set(intToFixedBytes(buf.subarray(sTlv.valueStart, sTlv.valueEnd), halfLen), halfLen);
+  return out;
+}
+
+async function verifyCsrSignature(info) {
+  const alg = parseSpkiAlgorithm(info.spkiDer);
+  const subtle = crypto.subtle;
+
+  if (alg.oid === OID_EC_PUBLIC_KEY) {
+    const curve = CURVE_OID_TO_NAME[alg.paramsOid];
+    const hash = ECDSA_SIG_OID_TO_HASH[info.sigAlgOid];
+    if (!curve) throw new Error('不支持的 EC 曲线 OID：' + alg.paramsOid);
+    if (!hash) throw new Error('不支持的 ECDSA 签名算法 OID：' + info.sigAlgOid);
+
+    const key = await subtle.importKey(
+      'spki', toUint8Array(info.spkiDer),
+      { name: 'ECDSA', namedCurve: curve }, false, ['verify']
+    );
+    const raw = ecdsaDerToRaw(info.signature, CURVE_HALF_LEN[curve]);
+    return await subtle.verify(
+      { name: 'ECDSA', hash }, key, raw, toUint8Array(info.criDer)
+    );
+  }
+
+  if (alg.oid === OID_RSA_PUBLIC_KEY) {
+    const hash = RSA_SIG_OID_TO_HASH[info.sigAlgOid];
+    if (!hash) throw new Error('不支持的 RSA 签名算法 OID：' + info.sigAlgOid);
+
+    const key = await subtle.importKey(
+      'spki', toUint8Array(info.spkiDer),
+      { name: 'RSASSA-PKCS1-v1_5', hash }, false, ['verify']
+    );
+    return await subtle.verify(
+      'RSASSA-PKCS1-v1_5', key,
+      toUint8Array(info.signature), toUint8Array(info.criDer)
+    );
+  }
+
+  throw new Error('暂不支持校验该公钥算法：' + alg.oid);
+}
+
+/* ===== 远端签发 ===== */
+const OTMC_SIGN_ENDPOINT = '/api/v1/space/sign/client/space-1st-level';
+const USE_MOCK_SIGN_SERVER = false;
+
+const MOCK_CERT_PEM = [
+  '-----BEGIN CERTIFICATE-----',
+  'MOCKCERTIFICATEFROMOTMCSERVERREPLACEWITHREALRESPONSEMOCKCERTIFICATE',
+  'FROMOTMCSERVERREPLACEWITHREALRESPONSEMOCKCERTIFICATEFROMOTMCSERVER',
+  '-----END CERTIFICATE-----',
+].join('\n');
+
+async function requestRemoteSignature(csrPem, type) {
+  const payload = {
+    csr: csrPem,
+    profile: 'space-1st-level',
+    keyUsage: ['keyCertSign', 'cRLSign'],
+    basicConstraints: { cA: true, pathLen: type.pathLen },
+    requestedDays: 36500,
+    client: 'otmc-browser-leader',
+  };
+
+  if (USE_MOCK_SIGN_SERVER) {
+    console.info('[mock] POST', OTMC_SIGN_ENDPOINT, payload);
+    await new Promise((r) => setTimeout(r, 900));
+    const nowMs = Date.now();
+    return {
+      pem: MOCK_CERT_PEM,
+      serial: '00:MOCK:00:00:00:01',
+      issuer: 'CN=OTMC Client Broker Intermediate CA（远端 · mock）',
+      notBefore: fmtUTC(new Date(nowMs - 60 * 1000)),
+      notAfter: fmtUTC(new Date(nowMs + 36500 * 86400 * 1000)),
+      isMock: true,
+    };
+  }
+
+  const resp = await fetch(OTMC_SIGN_ENDPOINT, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(payload),
+  });
+  if (resp.redirected) {
+    throw new Error(`请求被意外重定向至 ${resp.url}，请检查 Cloudflare 的 Redirect Rules 或 Page Rules`);
+  }
+
+  if (!resp.ok) {
+    const text = await resp.text().catch(() => '');
+    throw new Error(`远端签发失败：HTTP ${resp.status} ${text}`);
+  }
+
+  const data = await resp.json();
+  console.log('requestRemoteSignature:: data:=<', data, '>');
+  const pem = data.certificate || data.certPem || data.crt;
+  if (!pem) throw new Error('远端响应缺少 certificate 字段');
+
+  return {
+    pem,
+    serial: data.serial || '',
+    issuer: data.issuer || '',
+    notBefore: data.notBefore || '',
+    notAfter: data.notAfter || '',
+    isMock: false,
+  };
+}
+
+const CERT_TYPES = {
+  'space-top': {
+    label: '空间1级证书Space 1st-Level CA',
+    hint: '由 Client Broker Intermediate CA（client-broker-inter）签发，自身 CA:TRUE、pathlen:2，用于签发 Space 2nd-Level CA。对应脚本第 3 节。',
+    recordKey: 'client-space-top',
+    filePrefix: 'client-space-top',
+    subjectDefaults: {
+      C: 'JP', ST: 'Tokyo', L: '', O: 'Client', OU: '',
+      CN: 'OTMC-Client_Intermediate_4_Space_1st_level_Cert',
+    },
+    isCa: true,
+    pathLen: 2,
+    remote: true,
+    caName: 'client-broker-inter',
+    caLabel: 'Client Broker Intermediate CA',
+    extDescription: 'basicConstraints=critical,CA:TRUE,pathlen:2、keyUsage=critical,keyCertSign,cRLSign',
+    extFile: [
+      '[ v3_req ]',
+      'authorityKeyIdentifier = keyid,issuer',
+      'basicConstraints = critical, CA:TRUE, pathlen:2',
+      'keyUsage = critical, keyCertSign, cRLSign',
+      'subjectKeyIdentifier = hash',
+    ].join('\n'),
+  },
+  'space-inter': {
+    label: '空间2级证书Space 2nd-Level CA',
+    hint: '由 Space 1st-Level CA（client-space-top）签发，自身 CA:TRUE、pathlen:0，用于签发 Client Leaf 终端证书。对应脚本第 4 节。',
+    recordKey: 'client-space-inter',
+    filePrefix: 'client-space-inter',
+    subjectDefaults: {
+      C: 'JP', ST: 'Tokyo', L: '', O: 'Client', OU: '',
+      CN: 'OTMC-Client_Intermediate_4_Space_2nd_level_Cert',
+    },
+    isCa: true,
+    pathLen: 0,
+    remote: false,
+    caName: 'client-space-top',
+    caLabel: 'Space 1st-Level CA',
+    extDescription: 'basicConstraints=critical,CA:TRUE,pathlen:0、keyUsage=critical,keyCertSign,cRLSign',
+    extFile: [
+      '[ v3_req ]',
+      'authorityKeyIdentifier = keyid,issuer',
+      'basicConstraints = critical, CA:TRUE, pathlen:0',
+      'keyUsage = critical, keyCertSign, cRLSign',
+      'subjectKeyIdentifier = hash',
+    ].join('\n'),
+  },
+  'client-leaf': {
+    label: '空间叶子证书Client Leaf',
+    hint: '由 Space 2nd-Level CA（client-space-inter）签发，用于 MQTT mTLS 客户端身份。',
+    recordKey: 'client-space-leaf',
+    filePrefix: 'client-space-leaf',
+    subjectDefaults: {
+      C: 'JP', ST: 'Tokyo', L: '', O: 'Client', OU: '',
+      CN: 'OTMC-Client_Leaf_4_Space_3rd_level_Cert',
+    },
+    isCa: false,
+    pathLen: null,
+    remote: false,
+    caName: 'client-space-inter',
+    caLabel: 'Space 2nd-Level CA',
+    extDescription: 'basicConstraints=CA:FALSE、keyUsage=critical,digitalSignature、extendedKeyUsage=clientAuth',
+    extFile: [
+      '[ v3_req ]',
+      'basicConstraints = CA:FALSE',
+      'keyUsage = critical, digitalSignature',
+      'extendedKeyUsage = clientAuth',
+      'subjectKeyIdentifier = hash',
+      'authorityKeyIdentifier = keyid,issuer',
+    ].join('\n'),
+  },
+};
+
+const DB_NAME = 'omtc-mtls-keystore';
+const DB_VERSION = 1;
+
+const STORE_NAMES = [
+  'browser_leader_cert_and_keys',
+  'browser_follower_cert_and_keys',
+];
+
+const STORE_NAME = 'browser_leader_cert_and_keys';
+
+let dbPromise = null;
+
+function ensureAllStores(db) {
+  STORE_NAMES.forEach((name) => {
+    if (!db.objectStoreNames.contains(name)) db.createObjectStore(name);
+  });
+}
+
+function hasAllStores(db) {
+  return STORE_NAMES.every((n) => db.objectStoreNames.contains(n));
+}
+
+function openRaw(name, version) {
+  return new Promise((resolve, reject) => {
+    let req;
+    try {
+      req = (version == null) ? indexedDB.open(name) : indexedDB.open(name, version);
+    } catch (e) { return reject(e); }
+
+    req.onupgradeneeded = () => ensureAllStores(req.result);
+    req.onblocked = () => {
+      const err = new Error('IndexedDB 升级被其他标签页阻塞，请关闭本站其他标签页后刷新重试');
+      err.name = 'BlockedError';
+      reject(err);
+    };
+    req.onerror = () => reject(req.error || new Error('IndexedDB 打开失败'));
+    req.onsuccess = () => resolve(req.result);
+  });
+}
+
+async function openWithRepair() {
+  let db;
+  try {
+    db = await openRaw(DB_NAME, DB_VERSION);
+  } catch (e) {
+    if (e && e.name === 'VersionError') {
+      db = await openRaw(DB_NAME);
+    } else { throw e; }
+  }
+  if (hasAllStores(db)) return db;
+  const nextVersion = db.version + 1;
+  db.close();
+  const db2 = await openRaw(DB_NAME, nextVersion);
+  if (!hasAllStores(db2)) {
+    db2.close();
+    throw new Error('IndexedDB 补建 object store 失败');
+  }
+  return db2;
+}
+
+function openDB() {
+  if (dbPromise) return dbPromise;
+  dbPromise = openWithRepair().then((db) => {
+    db.onversionchange = () => { db.close(); dbPromise = null; };
+    return db;
+  });
+  dbPromise.catch(() => { dbPromise = null; });
+  return dbPromise;
+}
+
+async function dbGet(key) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const req = tx.objectStore(STORE_NAME).get(key);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function dbPut(key, value) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    tx.objectStore(STORE_NAME).put(value, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error('写入事务被中止'));
+  });
+}
+
+async function dbDelete(key) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    tx.objectStore(STORE_NAME).delete(key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error('删除事务被中止'));
+  });
+}
+
+const app = createApp({
+  template: '#app-template',
+  setup() {
+    const mqMobile = window.matchMedia('(max-width: 768px)');
+    const isMobile = ref(mqMobile.matches);
+
+    const collapsed = ref(false);
+    const drawerOpen = ref(false);
+    const selectedKeys = ref(['setup']);
+
+    const toggleMenu = () => {
+      if (isMobile.value) drawerOpen.value = !drawerOpen.value;
+      else collapsed.value = !collapsed.value;
+    };
+
+    const onMediaChange = (e) => {
+      isMobile.value = e.matches;
+      if (!e.matches) drawerOpen.value = false;
+    };
+
+    onMounted(() => {
+      if (mqMobile.addEventListener) mqMobile.addEventListener('change', onMediaChange);
+      else if (mqMobile.addListener) mqMobile.addListener(onMediaChange);
+    });
+
+    onBeforeUnmount(() => {
+      if (mqMobile.removeEventListener) mqMobile.removeEventListener('change', onMediaChange);
+      else if (mqMobile.removeListener) mqMobile.removeListener(onMediaChange);
+    });
+
+    const subjectFields = [
+      { key: 'C',  label: 'C (Country)',          placeholder: 'JP' },
+      { key: 'ST', label: 'ST (State / Province)', placeholder: 'Tokyo' },
+      { key: 'L',  label: 'L (Locality)',          placeholder: '(可选)' },
+      { key: 'O',  label: 'O (Organization)',      placeholder: 'Client' },
+      { key: 'OU', label: 'OU (Org Unit)',         placeholder: '(可选)' },
+      { key: 'CN', label: 'CN (Common Name)',      placeholder: '' },
+    ];
+
+    const typeOptions = Object.entries(CERT_TYPES).map(([value, t]) => ({
+      label: t.label,
+      value,
+    }));
+
+    const currentTypeKey = ref('client-leaf');
+    const currentType = computed(() => CERT_TYPES[currentTypeKey.value]);
+
+    const form = reactive({ ...CERT_TYPES['client-leaf'].subjectDefaults });
+
+    const result = reactive({
+      csrPem: '',
+      publicKeyPem: '',
+      subject: '',
+      createdAt: '',
+      certPem: '',
+      certSerial: '',
+      certIssuer: '',
+      certNotBefore: '',
+      certNotAfter: '',
+      certIsMock: false,
+    });
+
+    const loading = ref(false);
+    const signing = ref(false);
+    const hasStored = ref(false);
+    const cryptoOk = ref(true);
+    const indexedDbOk = ref(true);
+    const dbError = ref('');
+
+    const hasResult = computed(() => !!(result.csrPem || result.publicKeyPem));
+
+    const extCsrPem = ref('');
+    const extCsrInfo = ref(null);
+    const extCsrError = ref('');
+    const extCsrVerify = ref('');
+    const extSigning = ref(false);
+    const extCertPem = ref('');
+    const extCertChainPem = ref('');
+    const extChainWarnings = ref([]);
+    const extChainIncludes = reactive({ inter: false, top: false });
+    const extCertMeta = reactive({ serial: '', issuer: '', notBefore: '', notAfter: '' });
+    let extParseTimer = null;
+
+    const extCertFileName = computed(() => {
+      const base = (extCsrInfo.value && extCsrInfo.value.cn) || 'client-space-leaf-ext';
+      return String(base).replace(/[^\w.-]+/g, '_') + '.crt';
+    });
+
+    const extChainFileName = computed(() => {
+      const base = (extCsrInfo.value && extCsrInfo.value.cn) || 'client-space-leaf-ext';
+      return String(base).replace(/[^\w.-]+/g, '_') + '-chain.pem';
+    });
+
+    function resetExtResult() {
+      extCertPem.value = '';
+      extCertChainPem.value = '';
+      extChainWarnings.value = [];
+      extChainIncludes.inter = false;
+      extChainIncludes.top = false;
+      Object.assign(extCertMeta, { serial: '', issuer: '', notBefore: '', notAfter: '' });
+    }
+
+    watch(extCsrPem, () => {
+      extCsrInfo.value = null;
+      extCsrError.value = '';
+      extCsrVerify.value = '';
+      resetExtResult();
+      if (extParseTimer) { clearTimeout(extParseTimer); extParseTimer = null; }
+      const text = (extCsrPem.value || '').trim();
+      if (!text) return;
+      extParseTimer = setTimeout(() => {
+        extParseTimer = null;
+        onParseExtCsr(true);
+      }, 500);
+    });
+
+    async function onParseExtCsr(silent) {
+      extCsrInfo.value = null;
+      extCsrError.value = '';
+      extCsrVerify.value = '';
+
+      const text = (extCsrPem.value || '').trim();
+      if (!text) {
+        if (!silent) message.warning('请先粘贴其他设备的叶子证书 CSR');
+        return;
+      }
+
+      let info;
+      try {
+        info = parseCsrPem(text);
+      } catch (e) {
+        extCsrError.value = 'CSR 解析失败：' + (e && e.message ? e.message : e);
+        if (!silent) message.error(extCsrError.value);
+        return;
+      }
+
+      extCsrInfo.value = info;
+
+      try {
+        const ok = await verifyCsrSignature(info);
+        extCsrVerify.value = ok ? 'ok' : 'fail';
+        if (!ok && !silent) message.warning('CSR 自签名验证未通过，请确认 CSR 是否被修改');
+      } catch (e) {
+        extCsrVerify.value = 'unsupported';
+        console.warn('CSR 签名验证跳过：', e);
+      }
+
+      if (!silent) message.success('CSR 解析成功：' + (info.subjectString || '(空 Subject)'));
+    }
+
+    async function onSignExtCsr() {
+      const info = extCsrInfo.value;
+      if (!info) { message.warning('请先粘贴并解析其他设备的 CSR'); return; }
+      if (!cryptoOk.value) { message.error('当前环境不支持 Web Crypto API'); return; }
+
+      extSigning.value = true;
+      try {
+        const caRecKey = 'client-space-inter';
+        const caRec = await dbGet(caRecKey);
+        if (!caRec || !caRec.privateKey) {
+          throw new Error('本机没有找到 Space 2nd-Level CA 私钥，请先在该页签生成密钥对与 CSR');
+        }
+        if (!caRec.certPem) {
+          throw new Error('本机 Space 2nd-Level CA 尚未签发证书。请先在本页签上方完成「用本机 1 级密钥签发证书」。');
+        }
+
+        const cert = await issueCertificate({
+          subjectDer: info.subjectDer,
+          subjectSpki: info.spkiDer,
+          issuerAttrs: caRec.subjectAttrs,
+          issuerSpki: toUint8Array(caRec.publicKeySpki),
+          issuerCertPem: caRec.certPem,             // ★ 传入上级证书
+          issuerPrivateKey: caRec.privateKey,
+          isCa: false,
+          pathLen: null,
+        });
+
+        // ===== 自检：叶子证书的 AKID 必须等于 2nd 的 SKID =====
+        try {
+          const leafSkid = extractSkidFromCertPem(caRec.certPem);
+          const newLeafAkid = (() => {
+            const der = pemToDerBytes(cert.pem);
+            const OID_AKID = [0x06, 0x03, 0x55, 0x1D, 0x23];
+            outer:
+            for (let i = 0; i < der.length - OID_AKID.length - 6; i++) {
+              for (let j = 0; j < OID_AKID.length; j++) {
+                if (der[i + j] !== OID_AKID[j]) continue outer;
+              }
+              let p = i + OID_AKID.length;
+              if (der[p] === 0x01 && der[p + 1] === 0x01) p += 3;
+              if (der[p] !== 0x04) continue;
+              p++;
+              let l1 = der[p++]; if (l1 > 0x80) continue;
+              if (der[p] !== 0x30) continue;
+              p++;
+              let l2 = der[p++]; if (l2 > 0x80) continue;
+              if (der[p] !== 0x80) continue;
+              p++;
+              let l3 = der[p++]; if (l3 > 0x80) continue;
+              return der.slice(p, p + l3);
+            }
+            return null;
+          })();
+          if (leafSkid && newLeafAkid) {
+            const same = leafSkid.length === newLeafAkid.length &&
+                         leafSkid.every((b, i) => b === newLeafAkid[i]);
+            if (!same) {
+              throw new Error(
+                '签发自检失败：新叶子证书 AKID 与 2nd CA 的 SKID 不匹配。\n' +
+                '  2nd SKID: ' + Array.from(leafSkid).map(b=>b.toString(16).padStart(2,'0')).join('') + '\n' +
+                '  leaf AKID:' + Array.from(newLeafAkid).map(b=>b.toString(16).padStart(2,'0')).join('')
+              );
+            }
+          }
+        } catch (e) {
+          if (e.message.startsWith('签发自检失败')) throw e;
+          console.warn('自检时出错（忽略）', e);
+        }
+
+        let parsed = {};
+        try { parsed = parseX509Pem(cert.pem); }
+        catch (e) { console.warn('解析签发证书 PEM 失败', e); }
+
+        extCertPem.value = cert.pem;
+        Object.assign(extCertMeta, {
+          serial: parsed.serial || cert.serial || '',
+          issuer: parsed.issuer || caRec.subject || '',
+          notBefore: parsed.notBefore || cert.notBefore || '',
+          notAfter: parsed.notAfter || cert.notAfter || '',
+        });
+
+        const chainParts = [cert.pem];
+        const warnings = [];
+        let hasInter = false;
+        let hasTop = false;
+
+        try {
+          const interRec = await dbGet('client-space-inter');
+          if (interRec && interRec.certPem) {
+            chainParts.push(interRec.certPem);
+            hasInter = true;
+          } else {
+            warnings.push('缺少 Space 2nd-Level CA 的已签发证书。请先切到「空间2级证书Space 2nd-Level CA」页签，用本机 1 级密钥完成签发。');
+          }
+        } catch (e) {
+          console.warn('读取 2 级 CA 证书失败', e);
+          warnings.push('读取 Space 2nd-Level CA 证书失败：' + (e && e.message ? e.message : e));
+        }
+
+        try {
+          const topRec = await dbGet('client-space-top');
+          if (topRec && topRec.certPem) {
+            chainParts.push(topRec.certPem);
+            hasTop = true;
+          } else {
+            warnings.push('缺少 Space 1st-Level CA 的已签发证书。请先切到「空间1级证书Space 1st-Level CA」页签，向 OTMC 总服务器获取签发证书。');
+          }
+        } catch (e) {
+          console.warn('读取 1 级 CA 证书失败', e);
+          warnings.push('读取 Space 1st-Level CA 证书失败：' + (e && e.message ? e.message : e));
+        }
+
+        extCertChainPem.value = chainParts.join('\n');
+        extChainWarnings.value = warnings;
+        extChainIncludes.inter = hasInter;
+        extChainIncludes.top = hasTop;
+
+        if (warnings.length === 0) {
+          message.success('已用本机 Space 2nd-Level CA 为该 CSR 签发叶子证书，并组装完整证书链（叶子 → 2 级 CA → 1 级 CA）');
+        } else {
+          message.warning(`叶子证书已签发，但证书链不完整（缺少 ${warnings.length} 张上级证书）`);
+        }
+      } catch (e) {
+        console.error(e);
+        message.error('签发失败：' + (e && e.message ? e.message : e));
+      } finally {
+        extSigning.value = false;
+      }
+    }
+
+    function onClearExt() {
+      extCsrPem.value = '';
+      extCsrInfo.value = null;
+      extCsrError.value = '';
+      extCsrVerify.value = '';
+      resetExtResult();
+      if (extParseTimer) { clearTimeout(extParseTimer); extParseTimer = null; }
+    }
+
+    const subjectString = computed(() =>
+      subjectFields
+        .filter((f) => form[f.key])
+        .map((f) => `/${f.key}=${form[f.key]}`)
+        .join('')
+    );
+
+    const signCommand = computed(() => {
+      const t = currentType.value;
+      return `openssl x509 -req \\
+  -in ${t.filePrefix}.csr \\
+  -CA ${t.caName}.crt \\
+  -CAkey ${t.caName}.key \\
+  -CAcreateserial \\
+  -sha384 \\
+  -days 36500 \\
+  -out ${t.filePrefix}.crt \\
+  -extfile ${t.filePrefix}.ext \\
+  -extensions v3_req`;
+    });
+
+    const signButtonLabel = computed(() => {
+      const k = currentTypeKey.value;
+      if (k === 'space-top') return '获取 OTMC 签发证书';
+      if (k === 'space-inter') return '用本机 1 级密钥签发证书';
+      return '用本机 2 级密钥签发证书';
+    });
+
+    function resetResult() {
+      Object.assign(result, {
+        csrPem: '', publicKeyPem: '', subject: '', createdAt: '',
+        certPem: '', certSerial: '', certIssuer: '',
+        certNotBefore: '', certNotAfter: '', certIsMock: false,
+      });
+    }
+
+    function fillFormFromAttrs(attrs) {
+      if (!Array.isArray(attrs)) return;
+      attrs.forEach((a) => { if (a.key in form) form[a.key] = a.value; });
+    }
+
+    async function checkStored() {
+      if (!indexedDbOk.value) { hasStored.value = false; return false; }
+      try {
+        const record = await dbGet(currentType.value.recordKey);
+        hasStored.value = !!(record && record.privateKey);
+        return hasStored.value;
+      } catch (e) {
+        hasStored.value = false;
+        return false;
+      }
+    }
+
+    async function loadFromDb(silent) {
+      const t = currentType.value;
+      loading.value = true;
+      try {
+        const record = await dbGet(t.recordKey);
+        if (!record || !record.privateKey) {
+          hasStored.value = false;
+          if (!silent) message.warning(`IndexedDB 中没有找到 ${t.label} 的密钥`);
+          return false;
+        }
+
+        const csrPem = await buildCsrPem(
+          record.subjectAttrs,
+          record.publicKeySpki,
+          record.privateKey
+        );
+
+        fillFormFromAttrs(record.subjectAttrs);
+
+        let certSerial = record.certSerial || '';
+        let certIssuer = record.certIssuer || '';
+        let certNotBefore = record.certNotBefore || '';
+        let certNotAfter = record.certNotAfter || '';
+        if (record.certPem) {
+          try {
+            const p = parseX509Pem(record.certPem);
+            certSerial = p.serial || certSerial;
+            certIssuer = p.issuer || certIssuer;
+            certNotBefore = p.notBefore || certNotBefore;
+            certNotAfter = p.notAfter || certNotAfter;
+          } catch (e) {
+            console.warn('解析已存证书 PEM 失败（可能为 mock 证书）', e);
+          }
+        }
+
+        Object.assign(result, {
+          csrPem,
+          publicKeyPem: pemFromDer(toUint8Array(record.publicKeySpki), 'PUBLIC KEY'),
+          subject: record.subject || '',
+          createdAt: record.createdAt || '',
+          certPem: record.certPem || '',
+          certSerial,
+          certIssuer,
+          certNotBefore,
+          certNotAfter,
+          certIsMock: false,
+        });
+
+        hasStored.value = true;
+        if (!silent) message.success(`已从 IndexedDB 加载 ${t.label} 密钥并重新生成 CSR 签名`);
+        return true;
+      } catch (e) {
+        console.error(e);
+        if (!silent) message.error('加载失败：' + (e && e.message ? e.message : e));
+        return false;
+      } finally {
+        loading.value = false;
+      }
+    }
+
+    async function onTypeChange() {
+      const t = currentType.value;
+      Object.assign(form, t.subjectDefaults);
+      resetResult();
+      const stored = await checkStored();
+      if (!stored) {
+        message.info(`已切换到：${t.label}（IndexedDB 中暂无该类型密钥）`);
+        return;
+      }
+      const ok = await loadFromDb(true);
+      if (ok) message.success(`已切换到：${t.label}，并从 IndexedDB 自动加载密钥与 CSR`);
+      else message.warning(`已切换到：${t.label}，但自动加载失败，请点击“从 IndexedDB 加载”重试`);
+    }
+
+    async function generateKeyPairAndStore() {
+      const t = currentType.value;
+      const attrs = subjectFields.map((f) => ({
+        key: f.key,
+        value: (form[f.key] || '').trim(),
+      }));
+
+      const keyPair = await crypto.subtle.generateKey(
+        { name: 'ECDSA', namedCurve: 'P-384' },
+        false,
+        ['sign', 'verify']
+      );
+
+      const spki = new Uint8Array(
+        await crypto.subtle.exportKey('spki', keyPair.publicKey)
+      );
+
+      const createdAt = new Date().toISOString();
+      const subject = attrs
+        .filter((a) => a.value)
+        .map((a) => `/${a.key}=${a.value}`)
+        .join('');
+
+      await dbPut(t.recordKey, {
+        version: 3,
+        type: t.recordKey,
+        isCa: t.isCa,
+        pathLen: t.pathLen,
+        extractable: false,
+        algorithm: 'ECDSA P-384 / SHA-384',
+        subject,
+        subjectAttrs: attrs,
+        createdAt,
+        publicKeySpki: spki,
+        privateKey: keyPair.privateKey,
+        // ★ 显式清空旧证书，避免"新密钥 + 旧证书"的错配
+        certPem: '',
+        certSerial: '',
+        certIssuer: '',
+        certNotBefore: '',
+        certNotAfter: '',
+        certIssuedAt: '',
+      });
+
+      return { keyPair, spki, attrs, subject, createdAt };
+    }
+
+    async function onGenerate() {
+      if (!form.C || !form.O || !form.CN) {
+        message.warning('请至少填写 C、O、CN');
+        return;
+      }
+      if (!indexedDbOk.value) {
+        message.error(dbError.value || 'IndexedDB 不可用，无法安全存储密钥');
+        return;
+      }
+
+      loading.value = true;
+      try {
+        const { keyPair, spki, attrs, subject, createdAt } = await generateKeyPairAndStore();
+
+        const csrPem = await buildCsrPem(attrs, spki, keyPair.privateKey);
+
+        Object.assign(result, {
+          csrPem,
+          publicKeyPem: pemFromDer(spki, 'PUBLIC KEY'),
+          subject,
+          createdAt,
+          certPem: '', certSerial: '', certIssuer: '',
+          certNotBefore: '', certNotAfter: '', certIsMock: false,
+        });
+
+        hasStored.value = true;
+        message.success(`${currentType.value.label} 非导出密钥已生成并存入 IndexedDB，CSR 已生成`);
+      } catch (e) {
+        console.error(e);
+        message.error('生成失败：' + (e && e.message ? e.message : e));
+      } finally {
+        loading.value = false;
+      }
+    }
+
+    async function onLoad() {
+      await loadFromDb(false);
+    }
+
+    async function onSign() {
+      const t = currentType.value;
+
+      if (!result.csrPem) {
+        message.warning('请先生成或从 IndexedDB 加载 CSR');
+        return;
+      }
+
+      signing.value = true;
+      try {
+        let cert;
+
+        if (t.remote) {
+          cert = await requestRemoteSignature(result.csrPem, t);
+        } else {
+          const selfRec = await dbGet(t.recordKey);
+          if (!selfRec || !selfRec.publicKeySpki) {
+            throw new Error('本机没有找到该类型的公钥记录，请先点击「生成密钥对与 CSR」');
+          }
+
+          const parentRec = await dbGet(t.caName);
+          if (!parentRec || !parentRec.privateKey) {
+            throw new Error(
+              `本机没有找到上级 CA（${t.caName}）的私钥。请先切换到「${CERT_TYPES[t.caName] ? CERT_TYPES[t.caName].label : t.caName}」，` +
+              `生成并保存其密钥后再回来签发。`
+            );
+          }
+          if (!parentRec.certPem) {
+            throw new Error(
+              `上级 CA（${t.caName}）尚未签发证书。` +
+              (t.caName === 'client-space-top'
+                ? '请先切换到「空间1级证书Space 1st-Level CA」页签，点击「获取 OTMC 签发证书」。'
+                : '请先切换到上级 CA 页签完成签发。')
+            );
+          }
+
+          cert = await issueCertificate({
+            subjectAttrs: selfRec.subjectAttrs,
+            subjectSpki: toUint8Array(selfRec.publicKeySpki),
+            issuerAttrs: parentRec.subjectAttrs,
+            issuerSpki: toUint8Array(parentRec.publicKeySpki),
+            issuerCertPem: parentRec.certPem,     // ★ 传入上级证书，让 AKID 直接从上级 SKID 复制
+            issuerPrivateKey: parentRec.privateKey,
+            isCa: t.isCa,
+            pathLen: t.pathLen,
+          });
+
+          cert.issuer = parentRec.subject ||
+            parentRec.subjectAttrs.filter((a) => a.value).map((a) => `/${a.key}=${a.value}`).join('');
+
+          // ===== 签发后自检：本证书 AKID 必须等于上级 SKID =====
+          try {
+            const parentSkid = extractSkidFromCertPem(parentRec.certPem);
+            if (parentSkid) {
+              const der = pemToDerBytes(cert.pem);
+              const OID_AKID = [0x06, 0x03, 0x55, 0x1D, 0x23];
+              let newAkid = null;
+              outer:
+              for (let i = 0; i < der.length - OID_AKID.length - 6; i++) {
+                for (let j = 0; j < OID_AKID.length; j++) {
+                  if (der[i + j] !== OID_AKID[j]) continue outer;
+                }
+                let p = i + OID_AKID.length;
+                if (der[p] === 0x01 && der[p + 1] === 0x01) p += 3;
+                if (der[p] !== 0x04) continue;
+                p++;
+                let l1 = der[p++]; if (l1 > 0x80) continue;
+                if (der[p] !== 0x30) continue;
+                p++;
+                let l2 = der[p++]; if (l2 > 0x80) continue;
+                if (der[p] !== 0x80) continue;
+                p++;
+                let l3 = der[p++]; if (l3 > 0x80) continue;
+                newAkid = der.slice(p, p + l3);
+                break;
+              }
+              if (newAkid) {
+                const same = parentSkid.length === newAkid.length &&
+                             parentSkid.every((b, i) => b === newAkid[i]);
+                if (!same) {
+                  throw new Error(
+                    '签发自检失败：新证书 AKID 与上级 SKID 不匹配。\n' +
+                    '  上级 SKID: ' + Array.from(parentSkid).map(b=>b.toString(16).padStart(2,'0')).join('') + '\n' +
+                    '  本证书 AKID:' + Array.from(newAkid).map(b=>b.toString(16).padStart(2,'0')).join('')
+                  );
+                }
+              }
+            }
+          } catch (e) {
+            if (e.message.startsWith('签发自检失败')) throw e;
+            console.warn('自检时出错（忽略）', e);
+          }
+        }
+
+        let parsed = {};
+        try { parsed = parseX509Pem(cert.pem); }
+        catch (e) { console.warn('解析签发证书 PEM 失败（可能为 mock 证书）', e); }
+        const finalSerial    = parsed.serial    || cert.serial    || '';
+        const finalIssuer    = parsed.issuer    || cert.issuer    || '';
+        const finalNotBefore = parsed.notBefore || cert.notBefore || '';
+        const finalNotAfter  = parsed.notAfter  || cert.notAfter  || '';
+
+        try {
+          const selfRec = await dbGet(t.recordKey);
+          if (selfRec) {
+            selfRec.certPem = cert.pem;
+            selfRec.certSerial = finalSerial;
+            selfRec.certIssuer = finalIssuer;
+            selfRec.certNotBefore = finalNotBefore;
+            selfRec.certNotAfter = finalNotAfter;
+            selfRec.certIssuedAt = new Date().toISOString();
+            await dbPut(t.recordKey, selfRec);
+          }
+        } catch (e) {
+          console.warn('写回证书失败（不影响本次签发结果）', e);
+        }
+
+        Object.assign(result, {
+          certPem: cert.pem,
+          certSerial: finalSerial,
+          certIssuer: finalIssuer,
+          certNotBefore: finalNotBefore,
+          certNotAfter: finalNotAfter,
+          certIsMock: !!cert.isMock,
+        });
+
+        message.success(
+          t.remote
+            ? `${t.label} 获取 OTMC 签发证书`
+            : `${t.label} 已用本机 ${t.caLabel} 密钥完成签发`
+        );
+      } catch (e) {
+        console.error(e);
+        message.error('签发失败：' + (e && e.message ? e.message : e));
+      } finally {
+        signing.value = false;
+      }
+    }
+
+    async function onClear() {
+      const t = currentType.value;
+      try {
+        await dbDelete(t.recordKey);
+        hasStored.value = false;
+        resetResult();
+        message.success(`已清除 ${t.label} 的 IndexedDB 密钥`);
+      } catch (e) {
+        console.error(e);
+        message.error('清除失败：' + (e && e.message ? e.message : e));
+      }
+    }
+
+    async function copyText(text) {
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        message.success('已复制到剪贴板');
+      } catch (e) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta); ta.select();
+        try { document.execCommand('copy'); message.success('已复制到剪贴板'); }
+        catch (err) { message.error('复制失败，请手动选择文本'); }
+        document.body.removeChild(ta);
+      }
+    }
+
+    function downloadFile(filename, content) {
+      if (!content) return;
+      const blob = new Blob([content], { type: 'application/x-pem-file' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    onMounted(async () => {
+      cryptoOk.value = !!(window.crypto && window.crypto.subtle);
+      try {
+        await openDB();
+        indexedDbOk.value = true;
+        dbError.value = '';
+      } catch (e) {
+        indexedDbOk.value = false;
+        dbError.value = (e && e.message) ? e.message : String(e);
+        console.warn('IndexedDB 不可用', e);
+      }
+
+      if (!indexedDbOk.value) return;
+
+      const stored = await checkStored();
+      if (!stored) return;
+
+      const ok = await loadFromDb(true);
+      if (ok) message.success(`已从 IndexedDB 自动加载 ${currentType.value.label} 密钥与 CSR`);
+      else message.warning(`检测到 ${currentType.value.label} 已保存的密钥，但自动加载失败，请点击“从 IndexedDB 加载”重试`);
+    });
+
+    return {
+      isMobile, collapsed, drawerOpen, selectedKeys, toggleMenu,
+      subjectFields, form, result, loading, signing, hasStored, cryptoOk, indexedDbOk, dbError,
+      hasResult, subjectString,
+      typeOptions, currentTypeKey, currentType, signCommand, signButtonLabel,
+      dbName: DB_NAME,
+      onTypeChange, onGenerate, onLoad, onSign, onClear,
+      extCsrPem, extCsrInfo, extCsrError, extCsrVerify, extSigning,
+      extCertPem, extCertChainPem, extChainWarnings, extChainIncludes,
+      extCertMeta, extCertFileName, extChainFileName,
+      onParseExtCsr, onSignExtCsr, onClearExt,
+      copyText, downloadFile,
+    };
+  },
+});
+
+app.use(antd);
+app.mount('#app');
+</script>
+
+</body>
+</html>
