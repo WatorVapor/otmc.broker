@@ -1168,6 +1168,10 @@
                         custom,
                     ].filter(Boolean).join('/');
                 };
+                const buildSubscriptionSpaceTop = (certBundle) => {
+                    if (!certBundle) return '';
+                    return `${certBundle.topAddress}/#` || '';
+                };
 
                 const fullSubTopicPreview = computed(() => {
                     const custom = String(connectForm.subTopic || '').replace(/^\/+/, '');
@@ -1579,6 +1583,17 @@
                         addLog('info', `实际订阅 Topic: ${subscriptionTopic}`);
 
                         client.subscribe(subscriptionTopic, { qos: 0 }, (err, granted) => {
+                            if (err) {
+                                addLog('err', `订阅失败: ${err.message}`);
+                            } else {
+                                const reasons = Array.isArray(granted)
+                                    ? granted.map(g => `${g.topic}:${g.qos}`).join(', ')
+                                    : '';
+                                addLog('info', `已订阅 Topic: ${subscriptionTopic}${reasons ? `（${reasons}）` : ''}`);
+                            }
+                        });
+                        const subscriptionSpaceTop = buildSubscriptionSpaceTop(certBundle);
+                        client.subscribe(subscriptionSpaceTop, { qos: 0 }, (err, granted) => {
                             if (err) {
                                 addLog('err', `订阅失败: ${err.message}`);
                             } else {
