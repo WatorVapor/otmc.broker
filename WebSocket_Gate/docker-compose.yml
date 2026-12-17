@@ -1,16 +1,23 @@
 services:
-  nginx-inner:
-    image: nginx:mainline
-    container_name: otmc-nginx-websocket-gate
+  websocket-to-broker:
+    image: node:26
+    container_name: otmc-websocket-to-broker
+    user: "0:101"                 # root UID, nginx GID
     restart: always
     volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./nginx/conf.d:/etc/nginx/conf.d:ro
-      - ./www:/www
-      - /dev/shm/otmc-websocket-gate:/var/run/otmc
-      - /watorvapor/ecdsa-cert/certbot/etc:/etc/cert:ro
-      - /watorvapor/log/nginx:/log
-    network_mode : "host"
+      - ./WebSocketToBroker:/app
+      - ../HAProxy_Gate/backends:/usr/local/etc/haproxy/backends:ro
+      - /opt/otmc-deploy/otmc.secret/broker/client_cert:/usr/local/etc/certs/client_cert:ro
+      - /opt/otmc-deploy/otmc.secret/broker/internal_cert:/usr/local/etc/certs/internal_cert:ro
+      - otmc-socket:/var/run/otmc
+    working_dir: /app
+    command:
+      - sh
+      - -c
+      - |
+        umask 0007
+        exec node ./server.mjs
+    network_mode: "host"
     deploy:
       resources:
         limits:
@@ -19,3 +26,32 @@ services:
         reservations:
           memory: 32M
 
+  nginx-inner:
+    image: nginx:mainline
+    container_name: otmc-websocket-nginx-gate
+    restart: always
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./www:/www
+      - otmc-socket:/var/run/otmc
+      - /watorvapor/ecdsa-cert/certbot/etc:/etc/cert:ro
+      - /watorvapor/log/nginx:/log
+    network_mode: "host"
+    depends_on:
+      - websocket-to-broker
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 256M
+        reservations:
+          memory: 32M
+
+volumes:
+  otmc-socket:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=4m,mode=2770,uid=0,gid=101"
