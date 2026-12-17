@@ -493,8 +493,13 @@
                         <a-col :xs="24" :xl="8">
                             <a-card variant="borderless" title="发布控制指令">
                                 <a-form layout="vertical">
-                                    <a-form-item label="发布 Topic">
+                                    <!-- ★ 修改：发布 Topic 同样拼 top/inter/leaf 前缀 -->
+                                    <a-form-item label="发布 Topic（自定义尾段）">
                                         <a-input v-model:value="connectForm.pubTopic"></a-input>
+                                        <div class="subtopic-preview">
+                                            实际发布:
+                                            <code>{{ fullPubTopicPreview || '(等待证书)' }}</code>
+                                        </div>
                                     </a-form-item>
                                     <a-form-item label="Payload">
                                         <a-textarea v-model:value="pubMessage" :rows="3"></a-textarea>
@@ -1116,8 +1121,11 @@
                     error: '',
                 });
 
-                // ★ 缓存三段 space 地址，用于订阅 Topic 实时预览
+                // ★ 缓存三段 space 地址，用于订阅/发布 Topic 实时预览
                 const certAddresses = reactive({ top: '', inter: '', leaf: '' });
+
+                // ★ 连接时加载的证书链（含 top/inter/leaf 地址），供发布 topic 拼接
+                const currentCertBundle = ref(null);
 
                 const lastTokenBytes = ref(0);
                 const lastCertProtocols = ref([]);
@@ -1167,6 +1175,19 @@
                         .filter(Boolean).join('/');
                 });
 
+                /* ★ 新增：实际发布 Topic 预览
+                 *   优先使用连接时的 currentCertBundle，退化为 certAddresses 缓存 */
+                const fullPubTopicPreview = computed(() => {
+                    const custom = String(connectForm.pubTopic || '').replace(/^\/+/, '');
+                    const b = currentCertBundle.value;
+                    if (b) {
+                        return [b.topAddress, b.interAddress, b.leafAddress, custom]
+                            .filter(Boolean).join('/');
+                    }
+                    return [certAddresses.top, certAddresses.inter, certAddresses.leaf, custom]
+                        .filter(Boolean).join('/') || custom;
+                });
+
                 const refreshCertStatus = async () => {
                     certStatus.loading = true;
                     certStatus.error = '';
@@ -1193,7 +1214,7 @@
                         certStatus.interSource = certStatus.interReady ? (interRes.storeName || '') : '';
                         certStatus.topSource   = certStatus.topReady   ? (topRes.storeName   || '') : '';
 
-                        // ★ 同步刷新地址缓存，用于订阅 Topic 预览
+                        // ★ 同步刷新地址缓存，用于订阅/发布 Topic 预览
                         try {
                             certAddresses.leaf  = leaf  && leaf.certPem  ? await computeKeyAddressFromCert(leaf.certPem)  : '';
                             certAddresses.inter = inter && inter.certPem ? await computeKeyAddressFromCert(inter.certPem) : '';
@@ -1485,18 +1506,24 @@
                     }
 
                     /* ★ 无条件加载客户端证书链：
-                     *   - 用于订阅 Topic 前缀（top/inter/leaf）
+                     *   - 用于订阅/发布 Topic 前缀（top/inter/leaf）
                      *   - 启用 AUTH 时同时用于 CONNECT / handleAuth */
                     let certBundle = null;
                     try {
                         certBundle = await loadCertBundle();
+                        currentCertBundle.value = certBundle;
+                        // 同步地址缓存，保证订阅/发布预览一致
+                        certAddresses.top   = certBundle.topAddress;
+                        certAddresses.inter = certBundle.interAddress;
+                        certAddresses.leaf  = certBundle.leafAddress;
                         addLog('info', `已加载客户端证书链（${certBundle.chainPartCount} 段）`);
                         addLog('info', 'Space 前缀（与后端 getPublicKeyHash:allHashes 顺序一致）:');
                         addLog('info', `  top   = ${certBundle.topAddress}`);
                         addLog('info', `  inter = ${certBundle.interAddress}`);
                         addLog('info', `  leaf  = ${certBundle.leafAddress}`);
                     } catch (e) {
-                        addLog('err', `加载客户端证书失败: ${e && e.message ? e.message : e}（订阅将退化为无前缀 Topic）`);
+                        currentCertBundle.value = null;
+                        addLog('err', `加载客户端证书失败: ${e && e.message ? e.message : e}（订阅/发布将退化为无前缀 Topic）`);
                     }
                     if (manualClose) { connecting.value = false; return; }
 
@@ -1678,12 +1705,29 @@
                     if (donutChart) donutChart.setOption(donutOption());
                 };
 
+                /* ★ 新增：发布 Topic 同样需要拼接 top/inter/leaf 前缀，与订阅保持一致的 space 上下文 */
+                const buildPublishTopic = (bundle) => {
+                    const custom = String(connectForm.pubTopic || '').replace(/^\/+/, '');
+                    const b = bundle || currentCertBundle.value;
+                    if (!b) return custom;
+                    return [b.topAddress, b.interAddress, b.leafAddress, custom]
+                        .filter(Boolean).join('/');
+                };
+
                 const publishMessage = () => {
                     if (!mqttClient || !connected.value) {
                         addLog('err', '未连接，无法发布');
                         return;
                     }
-                    const topic = connectForm.pubTopic;
+
+                    // ★ 关键修复：与订阅一致，发布也拼 top/inter/leaf 前缀
+                    const topic = buildPublishTopic(currentCertBundle.value);
+
+                    if (!currentCertBundle.value) {
+                        addLog('err', '证书链未加载，发布 Topic 无 space 前缀，后端 ACL 会拒绝');
+                    }
+                    addLog('info', `实际发布 Topic: ${topic}`);
+
                     mqttClient.publish(topic, pubMessage.value, {
                         qos: 0,
                         properties: {
@@ -1771,6 +1815,7 @@
                     sourceLabel, sourceColor,
                     lastTokenBytes, lastCertProtocols, lastProtocolBytes, signPreviewPayload,
                     fullSubTopicPreview,
+                    fullPubTopicPreview,   // ★ 新增
                     connected, connecting,
                     logs, summary, devices, alerts, columns,
                     pubMessage, lineRef, donutRef,
