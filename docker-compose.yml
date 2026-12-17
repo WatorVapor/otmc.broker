@@ -11,7 +11,7 @@ services:
       - /opt/otmc-deploy/otmc.secret/broker/client_cert:/usr/local/etc/certs/client_cert:ro
       - /opt/otmc-deploy/otmc.secret/broker/internal_cert:/usr/local/etc/certs/internal_cert:ro
       - /opt/otmc-deploy/otmc.secret/broker/valkey-cluster:/usr/local/etc/certs/valkey-cluster:ro
-      - /dev/shm/haproxy:/var/run/haproxy
+      - otmc-haproxy:/var/run/haproxy
       # 挂载共享卷，与 broker 共用
     command: ["haproxy", "-f", "/usr/local/etc/haproxy/haproxy.cfg", "-f", "/usr/local/etc/haproxy/backends/"]
     network_mode : "host"
@@ -35,7 +35,7 @@ services:
       - ./HAProxy_Gate/dynamic-backend:/app
       - ./HAProxy_Gate/backends:/usr/local/etc/haproxy/backends
       - /opt/otmc-deploy/otmc.secret/broker/valkey-cluster:/usr/local/etc/certs/valkey-cluster:ro
-      - /dev/shm/haproxy:/var/run/haproxy
+      - otmc-haproxy:/var/run/haproxy
     working_dir: /app
     command: node ./index.mjs
     network_mode : "host"
@@ -55,7 +55,7 @@ services:
       - /opt/otmc-deploy/otmc.secret/broker/server_cert:/usr/local/etc/certs/server_cert:ro
       - /opt/otmc-deploy/otmc.secret/broker/client_cert:/usr/local/etc/certs/client_cert:ro
       - /opt/otmc-deploy/otmc.secret/broker/internal_cert:/usr/local/etc/certs/internal_cert:ro
-      - /dev/shm/otmc/:/var/run/otmc/
+      - otmc-broker:/var/run/otmc/
     network_mode : "host"
     depends_on:
       - haproxy
@@ -76,7 +76,7 @@ services:
       - /opt/otmc-deploy/otmc.secret/broker/client_cert:/usr/local/etc/certs/client_cert:ro 
       - /opt/otmc-deploy/otmc.secret/broker/internal_cert:/usr/local/etc/certs/internal_cert:ro 
       - /opt/otmc-deploy/otmc.secret/broker/valkey-cluster:/usr/local/etc/certs/valkey-cluster:ro 
-      - /dev/shm/otmc/:/var/run/otmc/
+      - otmc-broker:/var/run/otmc/
     working_dir: /app
     command: node ./index.mjs
     network_mode : "host"
@@ -104,4 +104,16 @@ services:
           memory: 32M
 volumes:
   # 定义共享卷，用于传递 Unix socket 文件
+  otmc-haproxy:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=4m,mode=2770,uid=0,gid=101"  
+  otmc-broker:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=4m,mode=2770,uid=0,gid=101"  
   valkey_data:
