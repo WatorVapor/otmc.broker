@@ -3,255 +3,67 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#001529" />
   <title>领头角色 OTMC Client 证书生成命令 · OpenSSL（边缘设备）</title>
+
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/antdv-next@1.7.0/dist/reset.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/antdv-next@1.7.0/dist/antd.css" />
+
   <style>
-    :root {
-      --primary: #1677ff;
-      --primary-hover: #4096ff;
-      --danger: #ff4d4f;
-      --bg: #f0f2f5;
-      --card: #ffffff;
-      --border: #d9d9d9;
-      --text: rgba(0, 0, 0, 0.88);
-      --text-secondary: rgba(0, 0, 0, 0.65);
-      --text-muted: rgba(0, 0, 0, 0.45);
-      --radius: 8px;
-    }
-
-    * { box-sizing: border-box; }
-
-    html, body {
-      margin: 0;
-      padding: 0;
-      background: var(--bg);
-      color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
-        "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
-      font-size: 14px;
-      line-height: 1.5715;
+    html, body { margin: 0; padding: 0; }
+    body {
+      background: #f0f2f5;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
       -webkit-text-size-adjust: 100%;
+      -webkit-tap-highlight-color: transparent;
     }
 
-    /* 页头 */
+    /* ===== 导航 / 页头（与第一个页面保持一致） ===== */
+    .logo {
+      height: 64px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
     .page-header {
       background: #001529;
       color: #fff;
-      min-height: 64px;
-      padding: 12px 24px;
+      height: 64px;
+      padding: 0 16px;
       display: flex;
       align-items: center;
-      font-size: clamp(14px, 3.5vw, 17px);
-      font-weight: 600;
-      line-height: 1.35;
-      word-break: break-word;
-    }
-
-    /* 主体 */
-    .page-content {
-      width: 100%;
-      max-width: 1120px;
-      margin: 0 auto;
-      padding: 24px;
-    }
-
-    /* 卡片 */
-    .card {
-      background: var(--card);
-      border-radius: var(--radius);
-      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03), 0 1px 6px -1px rgba(0, 0, 0, 0.02), 0 2px 4px rgba(0, 0, 0, 0.02);
-      border: 1px solid #f0f0f0;
-      margin-bottom: 16px;
-      overflow: hidden;
-    }
-    .card-head {
-      padding: 14px 20px;
-      border-bottom: 1px solid #f0f0f0;
-      font-size: 16px;
-      font-weight: 600;
-      line-height: 1.4;
-    }
-    .card-body {
-      padding: 20px;
-    }
-
-    /* 提示条 */
-    .alert {
-      padding: 10px 14px;
-      border-radius: 6px;
-      margin-bottom: 16px;
-      border: 1px solid transparent;
-      font-size: 13.5px;
-      line-height: 1.55;
-    }
-    .alert-info {
-      background: #e6f4ff;
-      border-color: #91caff;
-      color: #0958d9;
-    }
-    .alert-info .alert-desc {
-      color: rgba(0, 0, 0, 0.65);
-      margin-top: 2px;
-    }
-
-    /* 分段选择 */
-    .segmented {
-      display: flex;
-      gap: 2px;
-      background: #f5f5f5;
-      padding: 3px;
-      border-radius: 6px;
-      margin-bottom: 12px;
-      overflow-x: auto;
-      -webkit-overflow-scrolling: touch;
-    }
-    .segmented button {
-      flex: 1 0 auto;
-      min-width: max-content;
-      border: none;
-      background: transparent;
-      padding: 6px 14px;
-      border-radius: 4px;
-      cursor: pointer;
-      font-size: 13.5px;
-      color: var(--text-secondary);
-      transition: all 0.2s;
-      white-space: nowrap;
-    }
-    .segmented button.active {
-      background: #fff;
-      color: var(--text);
-      font-weight: 600;
-      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
-    }
-
-    /* 表单网格 */
-    .form-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: 12px 16px;
-      margin-bottom: 16px;
-    }
-    .form-item {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-    .form-item label {
-      font-size: 13px;
-      color: var(--text-secondary);
-    }
-    .form-item input {
-      width: 100%;
-      height: 34px;
-      padding: 4px 10px;
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      font-size: 14px;
-      outline: none;
-      background: #fff;
-      color: var(--text);
-      transition: border-color 0.2s, box-shadow 0.2s;
-    }
-    .form-item input:focus {
-      border-color: var(--primary);
-      box-shadow: 0 0 0 2px rgba(22, 119, 255, 0.12);
-    }
-
-    /* 描述表 */
-    .desc-table {
-      border: 1px solid #f0f0f0;
-      border-radius: 6px;
-      overflow: hidden;
-    }
-    .desc-row {
-      display: grid;
-      grid-template-columns: 150px minmax(0, 1fr);
-      border-bottom: 1px solid #f0f0f0;
-    }
-    .desc-row:last-child { border-bottom: none; }
-    .desc-label {
-      background: #fafafa;
-      padding: 10px 14px;
-      font-size: 13px;
-      color: var(--text-secondary);
-      border-right: 1px solid #f0f0f0;
-      word-break: break-word;
-    }
-    .desc-value {
-      padding: 10px 14px;
-      font-size: 13px;
-      min-width: 0;
-      overflow-wrap: anywhere;
-      word-break: break-word;
-    }
-
-    /* 标签 */
-    .tag {
-      display: inline-block;
-      padding: 1px 8px;
-      font-size: 12px;
-      line-height: 20px;
-      border-radius: 4px;
-      border: 1px solid transparent;
-      margin: 2px 4px 2px 0;
-      white-space: nowrap;
-    }
-    .tag-blue { background: #e6f4ff; border-color: #91caff; color: #0958d9; }
-    .tag-green { background: #f6ffed; border-color: #b7eb8f; color: #389e0d; }
-    .tag-red { background: #fff2f0; border-color: #ffccc7; color: #cf1322; }
-    .tag-orange { background: #fff7e6; border-color: #ffd591; color: #d46b08; }
-
-    /* 命令块 */
-    .cmd-block { margin-bottom: 22px; }
-    .cmd-block:last-child { margin-bottom: 0; }
-    .cmd-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 10px;
-      flex-wrap: wrap;
-      margin-bottom: 8px;
-    }
-    .cmd-title {
-      font-weight: 600;
-      font-size: 14px;
-    }
-    .btn-row {
-      display: flex;
-      flex-wrap: wrap;
       gap: 8px;
+      font-size: 17px;
+      font-weight: 600;
+      line-height: normal;
     }
-    .btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      height: 32px;
-      padding: 4px 12px;
-      border-radius: 6px;
-      border: 1px solid var(--border);
-      background: #fff;
-      color: var(--text);
-      font-size: 13.5px;
-      cursor: pointer;
-      transition: all 0.2s;
-      white-space: nowrap;
-      user-select: none;
-    }
-    .btn:hover {
-      border-color: var(--primary);
-      color: var(--primary);
-    }
-    .btn-primary {
-      background: var(--primary);
-      border-color: var(--primary);
+    .page-header .collapse-btn {
       color: #fff;
+      font-size: 18px;
+      padding: 0 8px;
     }
-    .btn-primary:hover {
-      background: var(--primary-hover);
-      border-color: var(--primary-hover);
+    .page-header .collapse-btn:hover {
       color: #fff;
+      background: rgba(255, 255, 255, 0.12);
     }
 
+    .page-content { max-width: 1120px; margin: 0 auto; padding: 24px; }
+    .section + .section { margin-top: 16px; }
+
+    /* ===== 命令块 ===== */
+    .cmd-block + .cmd-block { margin-top: 20px; }
+    .cmd-head {
+      display: flex; justify-content: space-between; align-items: center;
+      gap: 12px; flex-wrap: wrap; margin-bottom: 8px;
+    }
+    .cmd-title { font-weight: 600; font-size: 14px; }
     .code {
       background: #0d1117;
       color: #c9d1d9;
@@ -267,819 +79,729 @@
       -webkit-overflow-scrolling: touch;
       tab-size: 2;
     }
-    .code.light {
-      background: #f6f8fa;
-      color: #24292f;
-      border: 1px solid #d0d7de;
-    }
     .mono {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       overflow-wrap: anywhere;
       word-break: break-word;
     }
     .tip {
-      color: var(--text-muted);
+      color: rgba(0, 0, 0, 0.45);
       font-size: 12px;
       margin: 8px 0 0;
       overflow-wrap: anywhere;
     }
-    .muted {
-      color: var(--text-secondary);
-      margin: 0 0 14px;
-      font-size: 13.5px;
+
+    /* ===== 证书类型分段控件（与第一个页面配色一致） ===== */
+    .cert-type-seg.ant-segmented {
+      padding: 6px !important;
+      background: #eef2f7 !important;
+      border-radius: 12px !important;
+    }
+    .cert-type-seg .ant-segmented-thumb { display: none !important; }
+    .cert-type-seg .ant-segmented-item {
+      border-radius: 8px !important;
+      margin: 0 2px !important;
+      transition: background .2s ease, box-shadow .2s ease, color .2s ease !important;
+    }
+    .cert-type-seg .ant-segmented-item-label {
+      padding: 6px 14px !important;
+      font-weight: 500 !important;
+      line-height: 1.5 !important;
+      transition: color .2s ease !important;
+    }
+    .cert-type-seg .ant-segmented-item:nth-child(1) { --c-main: #cf1322; --c-soft: #fff1f0; --c-edge: #ffccc7; }
+    .cert-type-seg .ant-segmented-item:nth-child(2) { --c-main: #d46b08; --c-soft: #fff7e6; --c-edge: #ffd591; }
+    .cert-type-seg .ant-segmented-item:nth-child(3) { --c-main: #0958d9; --c-soft: #e6f4ff; --c-edge: #91caff; }
+    .cert-type-seg .ant-segmented-item:not(.ant-segmented-item-selected) {
+      background: var(--c-soft) !important;
+      box-shadow: inset 0 0 0 1px var(--c-edge) !important;
+    }
+    .cert-type-seg .ant-segmented-item:not(.ant-segmented-item-selected) .ant-segmented-item-label {
+      color: var(--c-main) !important;
+    }
+    .cert-type-seg .ant-segmented-item:not(.ant-segmented-item-selected):hover {
+      box-shadow: inset 0 0 0 1px var(--c-main) !important;
+    }
+    .cert-type-seg .ant-segmented-item-selected {
+      background: var(--c-main) !important;
+      box-shadow: 0 3px 10px -2px var(--c-main) !important;
+    }
+    .cert-type-seg .ant-segmented-item-selected .ant-segmented-item-label {
+      color: #fff !important;
+      font-weight: 600 !important;
     }
 
-    /* 部署提示段落 */
-    .tip-paragraph { margin: 0 0 12px; line-height: 1.65; }
-    .tip-paragraph:last-child { margin-bottom: 0; }
+    .type-hint {
+      margin: 0 0 16px;
+      padding: 10px 12px 10px 14px;
+      font-size: 13px;
+      line-height: 1.65;
+      border-left: 3px solid #d9d9d9;
+      border-radius: 0 8px 8px 0;
+      background: #f6f8fb;
+      color: rgba(0, 0, 0, .65);
+      transition: border-color .2s ease, background .2s ease, color .2s ease;
+    }
+    .type-hint.hint--space-top   { border-left-color: #cf1322; background: #fff8f7; color: #a8071a; }
+    .type-hint.hint--space-inter { border-left-color: #d46b08; background: #fffbf0; color: #ad4e00; }
+    .type-hint.hint--client-leaf { border-left-color: #0958d9; background: #f4f9ff; color: #003eb3; }
+
     .danger-text { color: #cf1322; }
 
-    /* Toast */
-    .toast {
-      position: fixed;
-      top: 20px;
-      left: 50%;
-      transform: translateX(-50%) translateY(-20px);
-      background: #fff;
-      color: var(--text);
-      padding: 9px 16px;
-      border-radius: 8px;
-      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.12);
-      font-size: 14px;
-      opacity: 0;
-      pointer-events: none;
-      transition: opacity 0.25s, transform 0.25s;
-      z-index: 9999;
-      max-width: 90vw;
-      text-align: center;
-    }
-    .toast.show {
-      opacity: 1;
-      transform: translateX(-50%) translateY(0);
-    }
-    .toast.error { color: #cf1322; }
-
-    /* 小屏适配 */
     @media (max-width: 768px) {
-      .page-content { padding: 12px; }
-      .card-body { padding: 14px; }
-      .card-head { padding: 12px 14px; font-size: 15px; }
+      .page-header { height: 56px; padding: 0 8px; font-size: 15px; gap: 4px; }
+      .page-header .collapse-btn { font-size: 18px; padding: 0 6px; }
+      .page-content { padding: 12px 12px calc(12px + env(safe-area-inset-bottom)); }
+      .section + .section { margin-top: 12px; }
       .code { font-size: 12px; padding: 12px; }
-      .desc-row { grid-template-columns: 110px minmax(0, 1fr); }
-      .desc-label, .desc-value { padding: 8px 10px; }
+      .ant-btn { min-height: 36px; }
+      .ant-alert { padding: 10px 12px; }
+      .cert-type-seg .ant-segmented-item-label { padding: 6px 8px !important; font-size: 13px !important; }
     }
-    @media (max-width: 576px) {
-      .page-header { padding: 10px 12px; }
-      .page-content { padding: 10px; }
-      .card-body { padding: 12px; }
-      .form-grid { grid-template-columns: 1fr; }
-      .form-item input { font-size: 16px; }
-    }
+    @media (max-width: 480px) { .page-header { font-size: 14px; } }
   </style>
 </head>
 <body>
 
-<div class="page-header">
-  领头角色 OTMC Client 证书生成命令 · OpenSSL（边缘设备）
-</div>
+<div id="app"></div>
 
-<div class="page-content">
+<script type="text/x-template" id="app-template">
+  <a-layout style="min-height: 100vh">
+    <a-layout-sider
+      v-if="!isMobile"
+      v-model:collapsed="collapsed"
+      collapsible
+      :trigger="null"
+      :width="208"
+      theme="dark"
+    >
+      <div class="logo">{{ collapsed ? '导航' : 'OTMC 导航' }}</div>
+      <a-menu theme="dark" mode="inline" :selected-keys="selectedKeys">
+        <a-menu-item key="overview"><a href="/" rel="noopener" style="display: block">🏠 首页</a></a-menu-item>
+        <a-menu-item key="setup"><a href="/setup" rel="noopener" style="display: block">⚙️ 设置</a></a-menu-item>
+      </a-menu>
+    </a-layout-sider>
 
-  <div class="alert alert-info">
-    <div><strong>本页为边缘设备上的 OpenSSL 命令参考</strong></div>
-    <div class="alert-desc">
-      浏览器不会生成或保存任何私钥。请将下方命令复制到边缘设备（如树莓派 / Linux 网关 / ESP32 主机）的 shell 中执行。
-    </div>
-  </div>
+    <a-drawer
+      v-if="isMobile"
+      v-model:open="drawerOpen"
+      placement="left"
+      :width="230"
+      :closable="false"
+      :styles="{ body: { padding: 0, background: '#001529' } }"
+    >
+      <div class="logo">OTMC 导航</div>
+      <a-menu theme="dark" mode="inline" :selected-keys="selectedKeys" @click="drawerOpen = false">
+        <a-menu-item key="overview"><a href="/" rel="noopener" style="display: block">🏠 首页</a></a-menu-item>
+        <a-menu-item key="setup"><a href="/setup" rel="noopener" style="display: block">⚙️ 设置</a></a-menu-item>
+      </a-menu>
+    </a-drawer>
 
-  <!-- ① 证书类型 + Subject -->
-  <div class="card">
-    <div class="card-head">① 证书类型与 Subject (DN)</div>
-    <div class="card-body">
-      <div class="segmented" id="typeSegmented"></div>
-      <p class="muted" id="typeHint"></p>
+    <a-layout>
+      <a-layout-header class="page-header">
+        <a-button type="text" class="collapse-btn" @click="toggleMenu">☰</a-button>
+        <span>领头角色 OTMC Client 证书生成命令 · OpenSSL（边缘设备）</span>
+      </a-layout-header>
 
-      <div class="form-grid" id="subjectForm"></div>
+      <a-layout-content>
+        <div class="page-content">
 
-      <div class="desc-table">
-        <div class="desc-row">
-          <div class="desc-label">Subject 字符串</div>
-          <div class="desc-value"><span class="mono" id="subjectStringText"></span></div>
+          <a-alert
+            type="info"
+            show-icon
+            style="margin-bottom: 16px"
+          >
+            <template #message><strong>本页为边缘设备上的 OpenSSL 命令参考</strong></template>
+            <template #description>
+              浏览器不会生成或保存任何私钥。请将下方命令复制到边缘设备（如树莓派 / Linux 网关 / ESP32 主机）的 shell 中执行。
+            </template>
+          </a-alert>
+
+          <!-- ① 证书类型与 Subject -->
+          <a-card class="section" title="① 证书类型与 Subject (DN)">
+            <a-segmented
+              v-model:value="currentTypeKey"
+              :options="typeOptions"
+              block
+              class="cert-type-seg"
+              style="margin-bottom: 12px"
+            />
+            <div class="type-hint" :class="`hint--${currentTypeKey}`">
+              {{ currentType.hint }}
+            </div>
+
+            <a-form layout="vertical">
+              <a-row :gutter="16">
+                <a-col :xs="24" :sm="12" :md="8" v-for="f in subjectFields" :key="f.key">
+                  <a-form-item :label="f.label">
+                    <a-input v-model:value="form[f.key]" :placeholder="f.placeholder" allow-clear />
+                  </a-form-item>
+                </a-col>
+              </a-row>
+            </a-form>
+
+            <a-descriptions :column="1" size="small" bordered>
+              <a-descriptions-item label="Subject 字符串">
+                <span class="mono">{{ subjectString || '(空)' }}</span>
+              </a-descriptions-item>
+              <a-descriptions-item label="密钥算法">
+                ECDSA P-384（secp384r1）· 签名摘要 SHA-384
+              </a-descriptions-item>
+              <a-descriptions-item label="签发 CA">
+                <span class="mono">{{ currentType.caName }}</span>
+                <a-tag v-if="currentType.remote" color="orange" style="margin-left: 8px">远端签发</a-tag>
+                <a-tag v-else color="blue" style="margin-left: 8px">本机 CA 签发</a-tag>
+              </a-descriptions-item>
+              <a-descriptions-item label="证书用途">
+                <a-tag v-if="currentType.pathLen !== null" color="red">
+                  CA:TRUE · pathlen:{{ currentType.pathLen }} · 可签发下级证书
+                </a-tag>
+                <a-tag v-else color="blue">End-Entity · clientAuth</a-tag>
+              </a-descriptions-item>
+              <a-descriptions-item label="扩展配置">
+                <span class="mono">{{ currentType.extDescription }}</span>
+              </a-descriptions-item>
+            </a-descriptions>
+          </a-card>
+
+          <!-- ② 前置条件与产物 -->
+          <a-card class="section" title="② 前置条件与产物">
+            <a-descriptions :column="1" size="small" bordered>
+              <a-descriptions-item label="运行环境">
+                <span class="mono">OpenSSL 1.1.1+ 或 3.x（支持 secp384r1 / SHA-384）</span>
+              </a-descriptions-item>
+              <a-descriptions-item label="工作目录">
+                <span class="mono">可写；CA 证书与私钥可访问</span>
+              </a-descriptions-item>
+              <a-descriptions-item label="签发 CA 证书">
+                <span class="mono">{{ currentType.caName }}.crt</span>
+              </a-descriptions-item>
+              <a-descriptions-item label="签发 CA 私钥">
+                <span class="mono">{{ currentType.caName }}.key</span>
+                <a-tag v-if="currentType.remote" color="orange" style="margin-left: 8px">由 OTMC 总服务器持有</a-tag>
+              </a-descriptions-item>
+              <a-descriptions-item label="生成的产物">
+                <a-tag v-for="o in outputs" :key="o" color="blue" style="margin: 2px 4px 2px 0">{{ o }}</a-tag>
+              </a-descriptions-item>
+              <a-descriptions-item label="依赖的上级 CA 文件">
+                <a-tag
+                  v-for="d in depends"
+                  :key="d"
+                  :color="currentType.remote ? 'orange' : 'purple'"
+                  style="margin: 2px 4px 2px 0"
+                >{{ d }}</a-tag>
+              </a-descriptions-item>
+            </a-descriptions>
+
+            <a-typography-paragraph type="secondary" style="margin: 12px 0 0">
+              {{ prereqNote }}
+            </a-typography-paragraph>
+          </a-card>
+
+          <!-- ③ 生成步骤 -->
+          <a-card class="section" title="③ 生成步骤">
+            <a-alert
+              v-if="currentType.remote"
+              type="warning"
+              show-icon
+              style="margin-bottom: 16px"
+              message="该类型由 OTMC 总服务器（client-broker-inter）签发：本地只生成私钥与 CSR，签发动作走 HTTPS 接口。"
+            ></a-alert>
+
+            <div class="cmd-block" v-for="(s, i) in steps" :key="s.key">
+              <div class="cmd-head">
+                <span class="cmd-title">
+                  步骤 {{ i + 1 }} · {{ s.title }}
+                  <a-tag v-if="s.tag" :color="s.tagColor || 'blue'" style="margin-left: 6px">{{ s.tag }}</a-tag>
+                </span>
+                <a-space>
+                  <a-button size="small" @click="copyText(s.cmd)">复制</a-button>
+                </a-space>
+              </div>
+              <pre class="code">{{ s.cmd }}</pre>
+              <p class="tip" v-if="s.tip">{{ s.tip }}</p>
+            </div>
+
+            <a-collapse ghost style="margin-top: 16px">
+              <a-collapse-panel key="1" header="完整 shell 脚本（可一键复制 / 下载 .sh）">
+                <a-space style="margin-bottom: 8px">
+                  <a-button size="small" @click="copyText(fullScript)">复制完整脚本</a-button>
+                  <a-button size="small" @click="downloadFile(currentType.filePrefix + '-edge.sh', fullScript)">
+                    下载 .sh
+                  </a-button>
+                </a-space>
+                <pre class="code">{{ fullScript }}</pre>
+                <p class="tip">
+                  在边缘设备上执行前请确认当前目录下已有上级 CA 的
+                  <span class="mono">{{ currentType.caName }}.crt</span> 与
+                  <span class="mono">{{ currentType.caName }}.key</span>（远端签发类型除外）。
+                </p>
+              </a-collapse-panel>
+            </a-collapse>
+          </a-card>
+
+          <!-- ④ 部署与安全提示 -->
+          <a-card class="section" title="④ 部署与安全提示">
+            <a-typography-paragraph>
+              <b>私钥保护</b>：生成的 <span class="mono">{{ currentType.filePrefix }}.key</span>
+              请立即执行 <span class="mono">chmod 600</span>，不要提交到 Git、不要通过明文通道传输。
+            </a-typography-paragraph>
+            <a-typography-paragraph>
+              <b>生成位置</b>：建议直接在最终使用该证书的边缘设备上生成私钥与 CSR，
+              只把 CSR 传给签发方，避免私钥离开设备。
+            </a-typography-paragraph>
+            <a-typography-paragraph>
+              <b>CA 密钥保管</b>：
+              <span class="mono">Space 1st-Level CA</span> 与
+              <span class="mono">Space 2nd-Level CA</span> 属于高价值密钥，
+              更建议在离线 / HSM 环境中生成并保管；边缘设备只持有 Leaf 证书与私钥。
+            </a-typography-paragraph>
+            <a-typography-paragraph>
+              <b>证书链完整性</b>：连接 OTMC 服务端时需提交完整链
+              （Leaf → Space 2nd-Level CA → Space 1st-Level CA → Client Broker Intermediate CA），
+              任一环缺失都可能导致 mTLS 握手失败。
+            </a-typography-paragraph>
+            <a-typography-paragraph type="danger" style="margin-bottom: 0">
+              <b>与浏览器方案的区别</b>：本页命令生成的是<b>可导出</b>的 .key 文件，
+              适用于 mosquitto_pub、mqtt.js（Node）、ESP32 等外部 MQTT 客户端；
+              浏览器页面的不可导出密钥方案只适用于在浏览器内完成签名的场景。
+            </a-typography-paragraph>
+          </a-card>
+
         </div>
-        <div class="desc-row">
-          <div class="desc-label">密钥算法</div>
-          <div class="desc-value">ECDSA P-384（secp384r1）· 签名摘要 SHA-384</div>
-        </div>
-        <div class="desc-row">
-          <div class="desc-label">签发 CA</div>
-          <div class="desc-value" id="issuerText"></div>
-        </div>
-        <div class="desc-row">
-          <div class="desc-label">证书用途</div>
-          <div class="desc-value" id="usageTags"></div>
-        </div>
-        <div class="desc-row">
-          <div class="desc-label">扩展配置</div>
-          <div class="desc-value"><span class="mono" id="extDescText"></span></div>
-        </div>
-      </div>
-    </div>
-  </div>
+      </a-layout-content>
+    </a-layout>
+  </a-layout>
+</script>
 
-  <!-- ② 前置条件与产物 -->
-  <div class="card">
-    <div class="card-head">② 前置条件与产物</div>
-    <div class="card-body">
-      <div class="desc-table">
-        <div class="desc-row">
-          <div class="desc-label">运行环境</div>
-          <div class="desc-value mono">OpenSSL 1.1.1+ 或 3.x（支持 secp384r1 / SHA-384）</div>
-        </div>
-        <div class="desc-row">
-          <div class="desc-label">工作目录</div>
-          <div class="desc-value mono">可写；CA 证书与私钥可访问</div>
-        </div>
-        <div class="desc-row">
-          <div class="desc-label">签发 CA 证书</div>
-          <div class="desc-value mono" id="issuerCertText"></div>
-        </div>
-        <div class="desc-row">
-          <div class="desc-label">签发 CA 私钥</div>
-          <div class="desc-value mono" id="issuerKeyText"></div>
-        </div>
-        <div class="desc-row">
-          <div class="desc-label">生成的产物</div>
-          <div class="desc-value" id="outputsTags"></div>
-        </div>
-        <div class="desc-row">
-          <div class="desc-label">依赖的上级 CA 文件</div>
-          <div class="desc-value" id="caFilesTags"></div>
-        </div>
-      </div>
+<script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.23/dayjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.23/plugin/customParseFormat.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.23/plugin/weekday.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.23/plugin/localeData.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.23/plugin/weekOfYear.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.23/plugin/weekYear.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.23/plugin/advancedFormat.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.23/plugin/quarterOfYear.js"></script>
+<script>
+  dayjs.extend(dayjs_plugin_customParseFormat);
+  dayjs.extend(dayjs_plugin_weekday);
+  dayjs.extend(dayjs_plugin_localeData);
+  dayjs.extend(dayjs_plugin_weekOfYear);
+  dayjs.extend(dayjs_plugin_weekYear);
+  dayjs.extend(dayjs_plugin_advancedFormat);
+  dayjs.extend(dayjs_plugin_quarterOfYear);
+</script>
 
-      <p class="tip" id="prereqNote" style="margin-top:12px"></p>
-    </div>
-  </div>
-
-  <!-- ③ 生成步骤 -->
-  <div class="card">
-    <div class="card-head">③ 生成步骤</div>
-    <div class="card-body">
-
-      <div class="cmd-block">
-        <div class="cmd-head">
-          <span class="cmd-title">
-            步骤 1 · 生成 ECDSA P-384 私钥
-            <span class="tag tag-green">不可导出</span>
-          </span>
-          <button class="btn" data-copy-target="pre-keygen">复制</button>
-        </div>
-        <pre class="code" id="pre-keygen"></pre>
-        <p class="tip">私钥使用 secp384r1 曲线，与 CA 链的签名算法一致；chmod 600 防止被同机其他用户读取。</p>
-      </div>
-
-      <div class="cmd-block">
-        <div class="cmd-head">
-          <span class="cmd-title">步骤 2 · 生成 CSR（PKCS#10 · SHA-384）</span>
-          <button class="btn" data-copy-target="pre-csr">复制</button>
-        </div>
-        <pre class="code" id="pre-csr"></pre>
-        <p class="tip">CSR 中只包含公钥与 Subject，不携带扩展；扩展在签发时由 .ext 文件注入。</p>
-      </div>
-
-      <div class="cmd-block">
-        <div class="cmd-head">
-          <span class="cmd-title" id="title-ext">步骤 3 · 写入扩展文件</span>
-          <div class="btn-row">
-            <button class="btn" data-copy-target="pre-ext">复制</button>
-            <button class="btn" data-download-target="pre-ext" data-filename-template="{prefix}.ext">下载</button>
-          </div>
-        </div>
-        <pre class="code light" id="pre-ext"></pre>
-        <p class="tip" id="tip-ext"></p>
-      </div>
-
-      <div class="cmd-block">
-        <div class="cmd-head">
-          <span class="cmd-title" id="title-sign">步骤 4 · 签发证书</span>
-          <button class="btn" data-copy-target="pre-sign">复制</button>
-        </div>
-        <pre class="code" id="pre-sign"></pre>
-        <p class="tip" id="tip-sign"></p>
-      </div>
-
-    </div>
-  </div>
-
-  <!-- ④ 一键脚本 -->
-  <div class="card">
-    <div class="card-head">④ 一键脚本（可直接下载到边缘设备执行）</div>
-    <div class="card-body">
-      <div class="btn-row" style="margin-bottom: 12px">
-        <button class="btn btn-primary" id="btnDownloadSh" data-download-target="pre-fullScript" data-filename-template="gen-{prefix}.sh">
-          下载脚本
-        </button>
-        <button class="btn" data-copy-target="pre-fullScript">复制全部命令</button>
-      </div>
-      <pre class="code" id="pre-fullScript"></pre>
-      <p class="tip" id="tip-fullScript"></p>
-    </div>
-  </div>
-
-  <!-- ⑤ 验证与检查 -->
-  <div class="card">
-    <div class="card-head">⑤ 验证与检查</div>
-    <div class="card-body">
-
-      <div class="cmd-block">
-        <div class="cmd-head">
-          <span class="cmd-title">快速验证（直接签发者）</span>
-          <button class="btn" data-copy-target="pre-verify">复制</button>
-        </div>
-        <pre class="code" id="pre-verify"></pre>
-        <p class="tip" id="tip-verify"></p>
-      </div>
-
-      <div class="cmd-block" id="chainVerifyBlock">
-        <div class="cmd-head">
-          <span class="cmd-title">完整链验证（client-broker-inter 作为信任锚）</span>
-          <button class="btn" data-copy-target="pre-chainVerify">复制</button>
-        </div>
-        <pre class="code" id="pre-chainVerify"></pre>
-        <p class="tip">如果 client-broker-inter 本身还有更上级，请把 -CAfile 换成真正的根证书。</p>
-      </div>
-
-      <div class="cmd-block">
-        <div class="cmd-head">
-          <span class="cmd-title">检查 CSR / 证书内容 / 公私钥匹配</span>
-          <button class="btn" data-copy-target="pre-inspect">复制</button>
-        </div>
-        <pre class="code" id="pre-inspect"></pre>
-        <p class="tip">两行 SHA-256 输出一致，说明私钥与证书匹配。</p>
-      </div>
-
-    </div>
-  </div>
-
-  <!-- ⑥ 部署提示 -->
-  <div class="card">
-    <div class="card-head">⑥ 边缘设备部署提示</div>
-    <div class="card-body" id="deployTips"></div>
-  </div>
-
-</div>
-
-<div class="toast" id="toast"></div>
+<script src="https://cdn.jsdelivr.net/npm/vue@3.5.44/dist/vue.global.prod.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/antdv-next@1.7.0/dist/antd.js"></script>
 
 <script>
-(function () {
-  'use strict';
+const { createApp, reactive, ref, computed, watch, onMounted, onBeforeUnmount } = Vue;
 
-  // -------------------------------------------------------------------------
-  // 证书类型定义（顺序遵循签发链：1st-Level CA → 2nd-Level CA → Leaf）
-  // -------------------------------------------------------------------------
-  const CERT_TYPES = {
-    'space-top': {
-      label: 'Space 1st-Level CA',
-      shortLabel: '1st CA',
-      parentLabel: 'Client Broker Intermediate CA',
-      filePrefix: 'client-space-top',
-      isCa: true,
-      pathLen: 2,
-      issuerName: 'client-broker-inter',
-      issuerLabel: 'Client Broker Intermediate CA',
-      rootCA: 'client-broker-inter',
-      untrusted: [],
-      subjectDefaults: {
-        C: 'JP', ST: 'Tokyo', L: '', O: 'Client', OU: '',
-        CN: 'OTMC-Client_Intermediate_4_Space_1st_level_Cert'
-      },
-      hint: '由 Client Broker Intermediate CA（client-broker-inter）签发，自身 CA:TRUE、pathlen:2，用于签发 Space 2nd-Level CA。对应 bash 脚本第 3 节。',
-      extDescription: 'basicConstraints=critical,CA:TRUE,pathlen:2；keyUsage=critical,keyCertSign,cRLSign',
-      extFile: [
-        '[ v3_req ]',
-        'authorityKeyIdentifier = keyid,issuer',
-        'basicConstraints = critical, CA:TRUE, pathlen:2',
-        'keyUsage = critical, keyCertSign, cRLSign',
-        'subjectKeyIdentifier = hash'
-      ].join('\n'),
-      validityDays: 36500,
-      outputs: [
-        'client-space-top.key',
-        'client-space-top.csr',
-        'client-space-top.ext',
-        'client-space-top.crt'
-      ]
+const message = (antd && antd.message) || {
+  success: (m) => console.log('[success]', m),
+  error: (m) => console.error('[error]', m),
+  warning: (m) => console.warn('[warning]', m),
+  info: (m) => console.info('[info]', m),
+};
+
+const CERT_TYPES = {
+  'space-top': {
+    label: '空间1级证书 Space 1st-Level CA',
+    hint: '由 Client Broker Intermediate CA（client-broker-inter）签发，自身 CA:TRUE、pathlen:2，用于签发 Space 2nd-Level CA。对应脚本第 3 节。',
+    filePrefix: 'client-space-top',
+    subjectDefaults: {
+      C: 'JP', ST: 'Tokyo', L: '', O: 'Client', OU: '',
+      CN: 'OTMC-Client_Intermediate_4_Space_1st_level_Cert',
     },
-
-    'space-inter': {
-      label: 'Space 2nd-Level CA',
-      shortLabel: '2nd CA',
-      parentLabel: 'Space 1st-Level CA',
-      filePrefix: 'client-space-inter',
-      isCa: true,
-      pathLen: 0,
-      issuerName: 'client-space-top',
-      issuerLabel: 'Space 1st-Level CA',
-      rootCA: 'client-broker-inter',
-      untrusted: ['client-space-top.crt'],
-      subjectDefaults: {
-        C: 'JP', ST: 'Tokyo', L: '', O: 'Client', OU: '',
-        CN: 'OTMC-Client_Intermediate_4_Space_2nd_level_Cert'
-      },
-      hint: '由 Space 1st-Level CA（client-space-top）签发，自身 CA:TRUE、pathlen:0，用于签发 Client Leaf 终端证书。对应 bash 脚本第 4 节。',
-      extDescription: 'basicConstraints=critical,CA:TRUE,pathlen:0；keyUsage=critical,keyCertSign,cRLSign',
-      extFile: [
-        '[ v3_req ]',
-        'authorityKeyIdentifier = keyid,issuer',
-        'basicConstraints = critical, CA:TRUE, pathlen:0',
-        'keyUsage = critical, keyCertSign, cRLSign',
-        'subjectKeyIdentifier = hash'
-      ].join('\n'),
-      validityDays: 36500,
-      outputs: [
-        'client-space-inter.key',
-        'client-space-inter.csr',
-        'client-space-inter.ext',
-        'client-space-inter.crt'
-      ]
+    isCa: true,
+    pathLen: 2,
+    remote: true,
+    caName: 'client-broker-inter',
+    caLabel: 'Client Broker Intermediate CA',
+    extDescription: 'basicConstraints=critical,CA:TRUE,pathlen:2、keyUsage=critical,keyCertSign,cRLSign',
+    extFile: [
+      '[ v3_req ]',
+      'authorityKeyIdentifier = keyid,issuer',
+      'basicConstraints = critical, CA:TRUE, pathlen:2',
+      'keyUsage = critical, keyCertSign, cRLSign',
+      'subjectKeyIdentifier = hash',
+    ].join('\n'),
+    chainFiles: ['client-space-top.crt', 'client-broker-inter.crt'],
+  },
+  'space-inter': {
+    label: '空间2级证书 Space 2nd-Level CA',
+    hint: '由 Space 1st-Level CA（client-space-top）签发，自身 CA:TRUE、pathlen:0，用于签发 Client Leaf 终端证书。对应脚本第 4 节。',
+    filePrefix: 'client-space-inter',
+    subjectDefaults: {
+      C: 'JP', ST: 'Tokyo', L: '', O: 'Client', OU: '',
+      CN: 'OTMC-Client_Intermediate_4_Space_2nd_level_Cert',
     },
+    isCa: true,
+    pathLen: 0,
+    remote: false,
+    caName: 'client-space-top',
+    caLabel: 'Space 1st-Level CA',
+    extDescription: 'basicConstraints=critical,CA:TRUE,pathlen:0、keyUsage=critical,keyCertSign,cRLSign',
+    extFile: [
+      '[ v3_req ]',
+      'authorityKeyIdentifier = keyid,issuer',
+      'basicConstraints = critical, CA:TRUE, pathlen:0',
+      'keyUsage = critical, keyCertSign, cRLSign',
+      'subjectKeyIdentifier = hash',
+    ].join('\n'),
+    chainFiles: [
+      'client-space-inter.crt',
+      'client-space-top.crt',
+      'client-broker-inter.crt',
+    ],
+  },
+  'client-leaf': {
+    label: '空间叶子证书 Client Leaf',
+    hint: '由 Space 2nd-Level CA（client-space-inter）签发，用于 MQTT mTLS 客户端身份。',
+    filePrefix: 'client-space-leaf',
+    subjectDefaults: {
+      C: 'JP', ST: 'Tokyo', L: '', O: 'Client', OU: '',
+      CN: 'OTMC-Client_Leaf_4_Space_3rd_level_Cert',
+    },
+    isCa: false,
+    pathLen: null,
+    remote: false,
+    caName: 'client-space-inter',
+    caLabel: 'Space 2nd-Level CA',
+    extDescription: 'basicConstraints=CA:FALSE、keyUsage=critical,digitalSignature、extendedKeyUsage=clientAuth',
+    extFile: [
+      '[ v3_req ]',
+      'basicConstraints = CA:FALSE',
+      'keyUsage = critical, digitalSignature',
+      'extendedKeyUsage = clientAuth',
+      'subjectKeyIdentifier = hash',
+      'authorityKeyIdentifier = keyid,issuer',
+    ].join('\n'),
+    chainFiles: [
+      'client-space-leaf.crt',
+      'client-space-inter.crt',
+      'client-space-top.crt',
+      'client-broker-inter.crt',
+    ],
+  },
+};
 
-    'client-leaf': {
-      label: 'Client Leaf',
-      shortLabel: 'Leaf',
-      parentLabel: 'Space 2nd-Level CA',
-      filePrefix: 'client-space-leaf',
-      isCa: false,
-      pathLen: null,
-      issuerName: 'client-space-inter',
-      issuerLabel: 'Space 2nd-Level CA',
-      rootCA: 'client-broker-inter',
-      untrusted: ['client-space-top.crt', 'client-space-inter.crt'],
-      subjectDefaults: {
-        C: 'JP', ST: 'Tokyo', L: '', O: 'Client', OU: '',
-        CN: 'OTMC-Client_Leaf_4_Space_3rd_level_Cert'
-      },
-      hint: '由 Space 2nd-Level CA（client-space-inter）签发，用于 MQTT mTLS 客户端身份。边缘设备长期使用的就是这一层。',
-      extDescription: 'basicConstraints=CA:FALSE；keyUsage=critical,digitalSignature；extendedKeyUsage=clientAuth',
-      extFile: [
-        '[ v3_req ]',
-        'basicConstraints = CA:FALSE',
-        'keyUsage = critical, digitalSignature',
-        'extendedKeyUsage = clientAuth',
-        'subjectKeyIdentifier = hash',
-        'authorityKeyIdentifier = keyid,issuer'
-      ].join('\n'),
-      validityDays: 36500,
-      outputs: [
-        'client-space-leaf.key',
-        'client-space-leaf.csr',
-        'client-space-leaf.ext',
-        'client-space-leaf.crt'
-      ]
-    }
-  };
+const OTMC_SIGN_ENDPOINT = 'https://otmc.example.com/api/v1/space/sign/client/space-1st-level';
 
-  const subjectFields = [
-    { key: 'C',  label: 'C (Country)',           placeholder: 'JP' },
-    { key: 'ST', label: 'ST (State / Province)', placeholder: 'Tokyo' },
-    { key: 'L',  label: 'L (Locality)',          placeholder: '(可选)' },
-    { key: 'O',  label: 'O (Organization)',      placeholder: 'Client' },
-    { key: 'OU', label: 'OU (Org Unit)',         placeholder: '(可选)' },
-    { key: 'CN', label: 'CN (Common Name)',      placeholder: '' }
-  ];
+const app = createApp({
+  template: '#app-template',
+  setup() {
+    /* ===== 导航状态 ===== */
+    const mqMobile = window.matchMedia('(max-width: 768px)');
+    const isMobile = ref(mqMobile.matches);
+    const collapsed = ref(false);
+    const drawerOpen = ref(false);
+    const selectedKeys = ref(['setup']);
 
-  const state = {
-    typeKey: 'client-leaf',
-    form: Object.assign({}, CERT_TYPES['client-leaf'].subjectDefaults)
-  };
+    const toggleMenu = () => {
+      if (isMobile.value) drawerOpen.value = !drawerOpen.value;
+      else collapsed.value = !collapsed.value;
+    };
 
-  function currentType() {
-    return CERT_TYPES[state.typeKey];
-  }
+    const onMediaChange = (e) => {
+      isMobile.value = e.matches;
+      if (!e.matches) drawerOpen.value = false;
+    };
 
-  function subjectString() {
-    return subjectFields
-      .filter(function (f) { return (state.form[f.key] || '').trim() !== ''; })
-      .map(function (f) { return '/' + f.key + '=' + state.form[f.key].trim(); })
-      .join('');
-  }
+    onMounted(() => {
+      if (mqMobile.addEventListener) mqMobile.addEventListener('change', onMediaChange);
+      else if (mqMobile.addListener) mqMobile.addListener(onMediaChange);
+    });
 
-  function safeSubject() {
-    return subjectString() || '/C=JP/ST=Tokyo/O=Client/CN=OTMC-Client';
-  }
+    onBeforeUnmount(() => {
+      if (mqMobile.removeEventListener) mqMobile.removeEventListener('change', onMediaChange);
+      else if (mqMobile.removeListener) mqMobile.removeListener(onMediaChange);
+    });
 
-  // -------------------------------------------------------------------------
-  // 命令生成
-  // -------------------------------------------------------------------------
-  function buildKeyGenCmd(t) {
-    return [
-      'openssl genpkey \\',
-      '  -algorithm EC \\',
-      '  -pkeyopt ec_paramgen_curve:secp384r1 \\',
-      '  -out ' + t.filePrefix + '.key',
-      '',
-      'chmod 600 ' + t.filePrefix + '.key'
-    ].join('\n');
-  }
-
-  function buildCsrCmd(t) {
-    return [
-      'openssl req -new \\',
-      '  -key ' + t.filePrefix + '.key \\',
-      '  -sha384 \\',
-      '  -out ' + t.filePrefix + '.csr \\',
-      '  -subj "' + safeSubject() + '"'
-    ].join('\n');
-  }
-
-  function buildSignCmd(t) {
-    return [
-      'openssl x509 -req \\',
-      '  -in ' + t.filePrefix + '.csr \\',
-      '  -CA ' + t.issuerName + '.crt \\',
-      '  -CAkey ' + t.issuerName + '.key \\',
-      '  -CAcreateserial \\',
-      '  -sha384 \\',
-      '  -days ' + t.validityDays + ' \\',
-      '  -out ' + t.filePrefix + '.crt \\',
-      '  -extfile ' + t.filePrefix + '.ext \\',
-      '  -extensions v3_req'
-    ].join('\n');
-  }
-
-  function buildVerifyCmd(t) {
-    return 'openssl verify -CAfile ' + t.issuerName + '.crt ' + t.filePrefix + '.crt';
-  }
-
-  function buildChainVerifyCmd(t) {
-    if (!t.untrusted || !t.untrusted.length) return '';
-    var parts = [
-      'openssl verify \\',
-      '  -CAfile ' + t.rootCA + '.crt \\'
+    /* ===== 表单 ===== */
+    const subjectFields = [
+      { key: 'C',  label: 'C (Country)',           placeholder: 'JP' },
+      { key: 'ST', label: 'ST (State / Province)', placeholder: 'Tokyo' },
+      { key: 'L',  label: 'L (Locality)',          placeholder: '(可选)' },
+      { key: 'O',  label: 'O (Organization)',      placeholder: 'Client' },
+      { key: 'OU', label: 'OU (Org Unit)',         placeholder: '(可选)' },
+      { key: 'CN', label: 'CN (Common Name)',      placeholder: '' },
     ];
-    for (var i = 0; i < t.untrusted.length; i++) {
-      parts.push('  -untrusted ' + t.untrusted[i] + ' \\');
-    }
-    parts.push('  ' + t.filePrefix + '.crt');
-    return parts.join('\n');
-  }
 
-  function buildInspectCmd(t) {
-    return [
-      '# 查看 CSR 内容',
-      'openssl req -text -noout -in ' + t.filePrefix + '.csr',
-      '',
-      '# 查看证书内容',
-      'openssl x509 -text -noout -in ' + t.filePrefix + '.crt',
-      '',
-      '# 校验私钥与证书是否匹配（比对公钥哈希）',
-      'openssl x509 -in ' + t.filePrefix + '.crt -pubkey -noout | openssl sha256',
-      'openssl pkey -in ' + t.filePrefix + '.key -pubout | openssl sha256'
-    ].join('\n');
-  }
+    const typeOptions = Object.entries(CERT_TYPES).map(([value, t]) => ({
+      label: t.label,
+      value,
+    }));
 
-  function buildFullScript(t) {
-    return [
-      '#!/usr/bin/env bash',
-      '# ============================================================',
-      '# ' + t.label + ' —— 在边缘设备上生成密钥、CSR 与证书',
-      '# 依赖：openssl 1.1.1+ / 3.x（支持 secp384r1 与 SHA-384）',
-      '# ============================================================',
-      'set -euo pipefail',
-      '',
-      '# 前置条件：',
-      '#   - 签发 CA 的证书与私钥已就绪：' + t.issuerName + '.crt / ' + t.issuerName + '.key',
-      '#   - 当前目录可写',
-      '',
-      '# 1) 生成 ECDSA P-384 私钥',
-      'openssl genpkey \\',
-      '  -algorithm EC \\',
-      '  -pkeyopt ec_paramgen_curve:secp384r1 \\',
-      '  -out ' + t.filePrefix + '.key',
-      'chmod 600 ' + t.filePrefix + '.key',
-      '',
-      '# 2) 生成 CSR (PKCS#10, SHA-384)',
-      'openssl req -new \\',
-      '  -key ' + t.filePrefix + '.key \\',
-      '  -sha384 \\',
-      '  -out ' + t.filePrefix + '.csr \\',
-      '  -subj "' + safeSubject() + '"',
-      '',
-      '# 3) 写入扩展文件',
-      "cat > " + t.filePrefix + ".ext <<'EOF'",
-      t.extFile,
-      'EOF',
-      '',
-      '# 4) 由 ' + t.issuerLabel + ' 签发',
-      'openssl x509 -req \\',
-      '  -in ' + t.filePrefix + '.csr \\',
-      '  -CA ' + t.issuerName + '.crt \\',
-      '  -CAkey ' + t.issuerName + '.key \\',
-      '  -CAcreateserial \\',
-      '  -sha384 \\',
-      '  -days ' + t.validityDays + ' \\',
-      '  -out ' + t.filePrefix + '.crt \\',
-      '  -extfile ' + t.filePrefix + '.ext \\',
-      '  -extensions v3_req',
-      '',
-      '# 5) 验证',
-      'openssl verify -CAfile ' + t.issuerName + '.crt ' + t.filePrefix + '.crt',
-      '',
-      '# 6) 检查证书内容',
-      'openssl x509 -text -noout -in ' + t.filePrefix + '.crt',
-      '',
-      'echo "[OK] ' + t.label + ' 生成完成：' + t.filePrefix + '.crt"',
-      ''
-    ].join('\n');
-  }
+    const currentTypeKey = ref('client-leaf');
+    const currentType = computed(() => CERT_TYPES[currentTypeKey.value]);
 
-  // -------------------------------------------------------------------------
-  // DOM 渲染与更新
-  // -------------------------------------------------------------------------
-  var el = {
-    segmented: document.getElementById('typeSegmented'),
-    typeHint: document.getElementById('typeHint'),
-    subjectForm: document.getElementById('subjectForm'),
-    subjectStringText: document.getElementById('subjectStringText'),
-    issuerText: document.getElementById('issuerText'),
-    usageTags: document.getElementById('usageTags'),
-    extDescText: document.getElementById('extDescText'),
-    issuerCertText: document.getElementById('issuerCertText'),
-    issuerKeyText: document.getElementById('issuerKeyText'),
-    outputsTags: document.getElementById('outputsTags'),
-    caFilesTags: document.getElementById('caFilesTags'),
-    prereqNote: document.getElementById('prereqNote'),
-    preKeygen: document.getElementById('pre-keygen'),
-    preCsr: document.getElementById('pre-csr'),
-    titleExt: document.getElementById('title-ext'),
-    preExt: document.getElementById('pre-ext'),
-    tipExt: document.getElementById('tip-ext'),
-    titleSign: document.getElementById('title-sign'),
-    preSign: document.getElementById('pre-sign'),
-    tipSign: document.getElementById('tip-sign'),
-    btnDownloadSh: document.getElementById('btnDownloadSh'),
-    preFullScript: document.getElementById('pre-fullScript'),
-    tipFullScript: document.getElementById('tip-fullScript'),
-    preVerify: document.getElementById('pre-verify'),
-    tipVerify: document.getElementById('tip-verify'),
-    chainVerifyBlock: document.getElementById('chainVerifyBlock'),
-    preChainVerify: document.getElementById('pre-chainVerify'),
-    preInspect: document.getElementById('pre-inspect'),
-    deployTips: document.getElementById('deployTips'),
-    toast: document.getElementById('toast')
-  };
+    const form = reactive({ ...CERT_TYPES['client-leaf'].subjectDefaults });
 
-  function renderSegmented() {
-    el.segmented.innerHTML = '';
-    Object.keys(CERT_TYPES).forEach(function (key) {
-      var t = CERT_TYPES[key];
-      var btn = document.createElement('button');
-      btn.type = 'button';
-      btn.textContent = t.shortLabel || t.label;
-      btn.title = t.label;
-      if (key === state.typeKey) btn.className = 'active';
-      btn.addEventListener('click', function () {
-        if (state.typeKey === key) return;
-        state.typeKey = key;
-        state.form = Object.assign({}, CERT_TYPES[key].subjectDefaults);
-        renderSegmented();
-        renderSubjectForm();
-        updateAllOutputs();
-      });
-      el.segmented.appendChild(btn);
+    watch(currentTypeKey, (k) => {
+      Object.assign(form, CERT_TYPES[k].subjectDefaults);
     });
-  }
 
-  function renderSubjectForm() {
-    el.subjectForm.innerHTML = '';
-    subjectFields.forEach(function (f) {
-      var wrap = document.createElement('div');
-      wrap.className = 'form-item';
+    const subjectString = computed(() =>
+      subjectFields
+        .filter((f) => form[f.key])
+        .map((f) => `/${f.key}=${form[f.key]}`)
+        .join('')
+    );
 
-      var label = document.createElement('label');
-      label.textContent = f.label;
-      label.setAttribute('for', 'input-' + f.key);
+    /* ===== 产物 / 依赖 ===== */
+    const outputs = computed(() => {
+      const t = currentType.value;
+      const list = [`${t.filePrefix}.key`, `${t.filePrefix}.csr`];
+      if (!t.remote) list.push(`${t.filePrefix}.ext`);
+      list.push(`${t.filePrefix}.crt`, `${t.filePrefix}-chain.pem`);
+      return list;
+    });
 
-      var input = document.createElement('input');
-      input.type = 'text';
-      input.id = 'input-' + f.key;
-      input.placeholder = f.placeholder || '';
-      input.value = state.form[f.key] || '';
-      input.addEventListener('input', function (e) {
-        state.form[f.key] = e.target.value;
-        updateAllOutputs();
+    const depends = computed(() => {
+      const t = currentType.value;
+      if (t.remote) return [`${t.caName}.crt（服务器侧）`, `${t.caName}.key（服务器侧）`];
+      return [`${t.caName}.crt`, `${t.caName}.key`];
+    });
+
+    const prereqNote = computed(() => {
+      const t = currentType.value;
+      if (t.remote) {
+        return `Space 1st-Level CA 由 OTMC 总服务器的 client-broker-inter 私钥签发：` +
+          `边缘设备只需生成私钥与 CSR，再把 CSR 提交到签发接口。` +
+          `签发完成后把返回的证书保存为 ${t.filePrefix}.crt，并与 ${t.caName}.crt 合并成证书链。`;
+      }
+      return `请先把上级 CA（${t.caName}）的证书与私钥放到同一工作目录。` +
+        `签发命令会读取 ${t.caName}.crt / ${t.caName}.key，并把签发结果写入 ${t.filePrefix}.crt。`;
+    });
+
+    /* ===== 命令生成 ===== */
+    const keygenCmd = computed(() => {
+      const t = currentType.value;
+      return [
+        'openssl genpkey -algorithm EC \\',
+        '  -pkeyopt ec_paramgen_curve:secp384r1 \\',
+        `  -out ${t.filePrefix}.key`,
+      ].join('\n');
+    });
+
+    const csrCmd = computed(() => {
+      const t = currentType.value;
+      const subj = subjectString.value || '/CN=otmc-client';
+      return [
+        'openssl req -new \\',
+        `  -key ${t.filePrefix}.key \\`,
+        '  -sha384 \\',
+        `  -subj "${subj}" \\`,
+        `  -out ${t.filePrefix}.csr`,
+      ].join('\n');
+    });
+
+    const extWriteCmd = computed(() => {
+      const t = currentType.value;
+      return `cat > ${t.filePrefix}.ext <<'EOF'\n${t.extFile}\nEOF`;
+    });
+
+    const signCmd = computed(() => {
+      const t = currentType.value;
+      return [
+        'openssl x509 -req \\',
+        `  -in ${t.filePrefix}.csr \\`,
+        `  -CA ${t.caName}.crt \\`,
+        `  -CAkey ${t.caName}.key \\`,
+        '  -CAcreateserial \\',
+        '  -sha384 \\',
+        '  -days 36500 \\',
+        `  -out ${t.filePrefix}.crt \\`,
+        `  -extfile ${t.filePrefix}.ext \\`,
+        '  -extensions v3_req',
+      ].join('\n');
+    });
+
+    const remoteSignCmd = computed(() => {
+      const t = currentType.value;
+      return [
+        '# Space 1st-Level CA 由 OTMC 总服务器（client-broker-inter）签发：',
+        '# 把上一步生成的 CSR 内容提交到签发接口，响应中的 certificate 字段写入 .crt',
+        '',
+        'curl -sS -X POST \\',
+        "  -H 'Content-Type: application/json' \\",
+        '  -H "Authorization: Bearer $OTMC_TOKEN" \\',
+        `  --data "$(jq -Rs --arg profile space-1st-level \\`,
+        `    '{csr: ., profile: $profile, requestedDays: 36500, keyUsage: ["keyCertSign","cRLSign"], basicConstraints: {cA: true, pathLen: 2}}' \\`,
+        `    ${t.filePrefix}.csr)" \\`,
+        `  ${OTMC_SIGN_ENDPOINT} \\`,
+        `  | jq -r '.certificate' > ${t.filePrefix}.crt`,
+      ].join('\n');
+    });
+
+    const chainCmd = computed(() => {
+      const t = currentType.value;
+      return `cat ${t.chainFiles.join(' ')} > ${t.filePrefix}-chain.pem`;
+    });
+
+    const verifyCmd = computed(() => {
+      const t = currentType.value;
+      const files = t.chainFiles;
+      const leaf = files[0];
+      const root = files[files.length - 1];
+      const mids = files.slice(1, -1);
+      const lines = [];
+      if (mids.length) {
+        lines.push(`cat ${mids.join(' ')} > untrusted.pem`);
+        lines.push(`openssl verify -CAfile ${root} -untrusted untrusted.pem ${leaf}`);
+      } else {
+        lines.push(`openssl verify -CAfile ${root} ${leaf}`);
+      }
+      lines.push('');
+      lines.push(`openssl x509 -in ${leaf} -noout -subject -issuer -serial -dates`);
+      lines.push(`openssl x509 -in ${leaf} -noout -text`);
+      return lines.join('\n');
+    });
+
+    const steps = computed(() => {
+      const t = currentType.value;
+      const list = [];
+
+      list.push({
+        key: 'keygen',
+        title: '生成 ECDSA P-384 私钥',
+        tag: '私钥不外传',
+        tagColor: 'green',
+        cmd: keygenCmd.value,
+        tip: '私钥使用 secp384r1 曲线，与 CA 链的签名算法一致；生成后请立即 chmod 600。',
       });
 
-      wrap.appendChild(label);
-      wrap.appendChild(input);
-      el.subjectForm.appendChild(wrap);
+      list.push({
+        key: 'csr',
+        title: '生成 CSR（PKCS#10 · SHA-384）',
+        tag: `${t.filePrefix}.csr`,
+        tagColor: 'blue',
+        cmd: csrCmd.value,
+        tip: 'Subject 会随上方表单实时变化；CSR 只包含公钥与 Subject，不包含证书扩展。',
+      });
+
+      if (t.remote) {
+        list.push({
+          key: 'remote',
+          title: '提交 CSR 到 OTMC 总服务器签发',
+          tag: '远端签发',
+          tagColor: 'orange',
+          cmd: remoteSignCmd.value,
+          tip: '接口需要有效的 OTMC Token；返回的 certificate 字段即由 client-broker-inter 签发的 1 级 CA 证书。',
+        });
+      } else {
+        list.push({
+          key: 'ext',
+          title: '写入证书扩展配置文件',
+          tag: `${t.filePrefix}.ext`,
+          tagColor: 'purple',
+          cmd: extWriteCmd.value,
+          tip: `扩展内容：${t.extDescription}`,
+        });
+
+        list.push({
+          key: 'sign',
+          title: `用上级 CA（${t.caLabel}）签发证书`,
+          tag: t.caName,
+          tagColor: 'red',
+          cmd: signCmd.value,
+          tip: '签发前请确认当前目录存在 ' + `${t.caName}.crt` + ' 与 ' + `${t.caName}.key` + '。',
+        });
+      }
+
+      list.push({
+        key: 'chain',
+        title: '合并证书链',
+        tag: `${t.filePrefix}-chain.pem`,
+        tagColor: 'purple',
+        cmd: chainCmd.value,
+        tip: '合并顺序为：Leaf → Space 2nd-Level CA → Space 1st-Level CA → Client Broker Intermediate CA。',
+      });
+
+      list.push({
+        key: 'verify',
+        title: '验证证书与链',
+        tag: '自检',
+        tagColor: 'green',
+        cmd: verifyCmd.value,
+        tip: '重点检查 Basic Constraints、Key Usage、Extended Key Usage 以及 AKID 与上级 SKID 是否一致。',
+      });
+
+      return list;
     });
-  }
 
-  function renderTags(container, items, colorClass) {
-    container.innerHTML = '';
-    items.forEach(function (text) {
-      var span = document.createElement('span');
-      span.className = 'tag ' + colorClass + ' mono';
-      span.textContent = text;
-      container.appendChild(span);
+    const fullScript = computed(() => {
+      const t = currentType.value;
+      const out = [];
+      out.push('#!/usr/bin/env bash');
+      out.push('set -euo pipefail');
+      out.push('');
+      out.push(`# 领头角色 OTMC Client · ${t.label}`);
+      out.push(`# Subject: ${subjectString.value || '(空)'}`);
+      out.push(`# 签发 CA: ${t.caName}${t.remote ? '（OTMC 总服务器）' : ''}`);
+      out.push('');
+      steps.value.forEach((s, i) => {
+        out.push(`# ===== 步骤 ${i + 1} · ${s.title} =====`);
+        out.push(s.cmd);
+        out.push('');
+      });
+      return out.join('\n');
     });
-  }
 
-  function updateAllOutputs() {
-    var t = currentType();
-
-    // 类型提示
-    el.typeHint.textContent = t.hint;
-
-    // ① 描述
-    el.subjectStringText.textContent = subjectString() || '(空)';
-    el.issuerText.innerHTML =
-      escapeHtml(t.issuerLabel) + '（<span class="mono">' + escapeHtml(t.issuerName) + '</span>）';
-
-    if (t.isCa) {
-      el.usageTags.innerHTML =
-        '<span class="tag tag-red">CA:TRUE · pathlen:' + t.pathLen + ' · 可签发下级证书</span>';
-    } else {
-      el.usageTags.innerHTML =
-        '<span class="tag tag-blue">End-Entity · clientAuth</span>';
-    }
-
-    el.extDescText.textContent = t.extDescription;
-
-    // ② 前置条件与产物
-    el.issuerCertText.textContent = t.issuerName + '.crt（' + t.issuerLabel + '）';
-    el.issuerKeyText.textContent = t.issuerName + '.key';
-    renderTags(el.outputsTags, t.outputs, 'tag-blue');
-    renderTags(el.caFilesTags, [t.issuerName + '.crt', t.issuerName + '.key'], 'tag-orange');
-
-    if (state.typeKey !== 'space-top') {
-      el.prereqNote.innerHTML =
-        '签发 CA 的证书与私钥需位于当前工作目录（或通过绝对路径引用）。' +
-        '若尚未生成上级 CA，请先切换到 <strong>' + escapeHtml(t.parentLabel) +
-        '</strong> 完成其步骤。';
-    } else {
-      el.prereqNote.innerHTML =
-        '签发 CA 的证书与私钥需位于当前工作目录（或通过绝对路径引用）。' +
-        '<strong>client-broker-inter</strong> 为预置的 Client Broker Intermediate CA，' +
-        '由更上层签发后放入当前目录。';
-    }
-
-    // ③ 生成步骤
-    el.preKeygen.textContent = buildKeyGenCmd(t);
-    el.preCsr.textContent = buildCsrCmd(t);
-
-    el.titleExt.textContent = '步骤 3 · 写入扩展文件（' + t.filePrefix + '.ext）';
-    el.preExt.textContent = t.extFile;
-    el.tipExt.textContent = '扩展内容与 bash 脚本保持一致：' + t.extDescription + '。';
-
-    el.titleSign.textContent = '步骤 4 · 由 ' + t.issuerLabel + ' 签发证书';
-    el.preSign.textContent = buildSignCmd(t);
-    el.tipSign.textContent =
-      '-CAcreateserial 会生成/更新 .srl 序列号文件；有效期 ' + t.validityDays +
-      ' 天（约 ' + (t.validityDays / 365).toFixed(0) + ' 年）。';
-
-    // ④ 一键脚本
-    el.btnDownloadSh.textContent = '下载 ' + t.filePrefix + '.sh';
-    el.preFullScript.textContent = buildFullScript(t);
-    el.tipFullScript.innerHTML =
-      '下载后在边缘设备执行：<span class="mono">chmod +x gen-' +
-      escapeHtml(t.filePrefix) + '.sh && ./gen-' + escapeHtml(t.filePrefix) + '.sh</span>';
-
-    // ⑤ 验证与检查
-    el.preVerify.textContent = buildVerifyCmd(t);
-    el.tipVerify.innerHTML =
-      '期望输出：<span class="mono">' + escapeHtml(t.filePrefix) + '.crt: OK</span>';
-
-    var chainCmd = buildChainVerifyCmd(t);
-    if (chainCmd) {
-      el.chainVerifyBlock.style.display = '';
-      el.preChainVerify.textContent = chainCmd;
-    } else {
-      el.chainVerifyBlock.style.display = 'none';
-      el.preChainVerify.textContent = '';
-    }
-
-    el.preInspect.textContent = buildInspectCmd(t);
-
-    // ⑥ 部署提示
-    el.deployTips.innerHTML =
-      '<p class="tip-paragraph"><strong>文件权限</strong>：私钥应保持 <span class="mono">600</span>，' +
-      '仅 MQTT 客户端进程的运行用户可读；CA 私钥（.key）在完成签发后应移出边缘设备，仅保留 .crt。</p>' +
-      '<p class="tip-paragraph"><strong>MQTT mTLS 配置</strong>：mosquitto_pub / mosquitto_sub 需提供 ' +
-      '<span class="mono">--key ' + escapeHtml(t.filePrefix) + '.key</span>、' +
-      '<span class="mono">--cert ' + escapeHtml(t.filePrefix) + '.crt</span>、' +
-      '<span class="mono">--cafile client-broker-inter.crt</span>（或完整的 CA 链文件）。</p>' +
-      '<p class="tip-paragraph"><strong>证书链</strong>：Space 1st-Level CA → Space 2nd-Level CA → Client Leaf，' +
-      '共三级；下级证书的签发依赖上级的 .crt / .key，顺序不可颠倒。</p>' +
-      '<p class="tip-paragraph danger-text"><strong>安全提醒</strong>：CA 私钥（client-space-top.key / ' +
-      'client-space-inter.key）具有签发能力，生成下级证书后应尽快离线保管；' +
-      '边缘设备上仅长期保留 Client Leaf 的 .key 与 .crt。</p>';
-  }
-
-  function escapeHtml(str) {
-    return String(str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
-  }
-
-  // -------------------------------------------------------------------------
-  // 复制 / 下载 / Toast
-  // -------------------------------------------------------------------------
-  var toastTimer = null;
-  function showToast(text, isError) {
-    el.toast.textContent = text;
-    el.toast.className = 'toast show' + (isError ? ' error' : '');
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () {
-      el.toast.className = 'toast';
-    }, 2200);
-  }
-
-  function fallbackCopy(text) {
-    var ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.top = '-9999px';
-    ta.style.left = '-9999px';
-    document.body.appendChild(ta);
-    ta.focus();
-    ta.select();
-    var ok = false;
-    try {
-      ok = document.execCommand('copy');
-    } catch (e) {
-      ok = false;
-    }
-    document.body.removeChild(ta);
-    return ok;
-  }
-
-  async function copyText(text) {
-    if (!text) return;
-    if (navigator.clipboard && window.isSecureContext) {
+    /* ===== 工具 ===== */
+    async function copyText(text) {
+      if (!text) return;
       try {
         await navigator.clipboard.writeText(text);
-        showToast('已复制到剪贴板');
-        return;
+        message.success('已复制到剪贴板');
       } catch (e) {
-        // 继续走 fallback
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+          message.success('已复制到剪贴板');
+        } catch (err) {
+          message.error('复制失败，请手动选择文本');
+        }
+        document.body.removeChild(ta);
       }
     }
-    if (fallbackCopy(text)) {
-      showToast('已复制到剪贴板');
-    } else {
-      showToast('复制失败，请手动选择文本', true);
-    }
-  }
 
-  function downloadFile(filename, content) {
-    if (!content) return;
-    var blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-    var url = URL.createObjectURL(blob);
-    var a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(function () {
-      URL.revokeObjectURL(url);
-    }, 1000);
-  }
-
-  document.addEventListener('click', function (e) {
-    var copyBtn = e.target.closest('[data-copy-target]');
-    if (copyBtn) {
-      var targetId = copyBtn.getAttribute('data-copy-target');
-      var target = document.getElementById(targetId);
-      if (target) copyText(target.textContent);
-      return;
+    function downloadFile(filename, content) {
+      if (!content) return;
+      const blob = new Blob([content], { type: 'text/x-shellscript' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
-    var dlBtn = e.target.closest('[data-download-target]');
-    if (dlBtn) {
-      var dlTargetId = dlBtn.getAttribute('data-download-target');
-      var dlTarget = document.getElementById(dlTargetId);
-      if (!dlTarget) return;
-      var template = dlBtn.getAttribute('data-filename-template') || 'file.txt';
-      var filename = template.replace('{prefix}', currentType().filePrefix);
-      downloadFile(filename, dlTarget.textContent);
-    }
-  });
+    return {
+      /* 导航 */
+      isMobile, collapsed, drawerOpen, selectedKeys, toggleMenu,
+      /* 表单 */
+      subjectFields, form, subjectString,
+      typeOptions, currentTypeKey, currentType,
+      /* 内容 */
+      outputs, depends, prereqNote, steps, fullScript,
+      /* 工具 */
+      copyText, downloadFile,
+    };
+  },
+});
 
-  // -------------------------------------------------------------------------
-  // 初始化
-  // -------------------------------------------------------------------------
-  renderSegmented();
-  renderSubjectForm();
-  updateAllOutputs();
-
-})();
+app.use(antd);
+app.mount('#app');
 </script>
 
 </body>
