@@ -2,807 +2,936 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>跟随角色 OTMC Client 密钥与 CSR 生成器</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ant-design-vue@4.2.6/dist/reset.css" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>跟随角色 OTMC Client 证书生成命令 · OpenSSL（边缘设备）</title>
   <style>
-    html, body { margin: 0; padding: 0; }
-    body { background: #f0f2f5; }
+    :root {
+      --primary: #1677ff;
+      --primary-hover: #4096ff;
+      --danger: #ff4d4f;
+      --bg: #f0f2f5;
+      --card: #ffffff;
+      --border: #d9d9d9;
+      --text: rgba(0, 0, 0, 0.88);
+      --text-secondary: rgba(0, 0, 0, 0.65);
+      --text-muted: rgba(0, 0, 0, 0.45);
+      --radius: 8px;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+        "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 14px;
+      line-height: 1.5715;
+      -webkit-text-size-adjust: 100%;
+    }
+
+    /* 页头 */
     .page-header {
-      background: #001529; color: #fff; height: 64px; padding: 0 24px;
-      display: flex; align-items: center; font-size: 17px; font-weight: 600;
+      background: #001529;
+      color: #fff;
+      min-height: 64px;
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      font-size: clamp(14px, 3.5vw, 17px);
+      font-weight: 600;
+      line-height: 1.35;
+      word-break: break-word;
     }
-    .page-content { max-width: 1120px; margin: 0 auto; padding: 24px; }
-    .section + .section { margin-top: 16px; }
-    .pem-block + .pem-block { margin-top: 20px; }
-    .pem-head {
-      display: flex; justify-content: space-between; align-items: center;
-      gap: 12px; flex-wrap: wrap; margin-bottom: 8px;
+
+    /* 主体 */
+    .page-content {
+      width: 100%;
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 24px;
     }
-    .pem-text {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important;
-      font-size: 12px !important;
+
+    /* 卡片 */
+    .card {
+      background: var(--card);
+      border-radius: var(--radius);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03), 0 1px 6px -1px rgba(0, 0, 0, 0.02), 0 2px 4px rgba(0, 0, 0, 0.02);
+      border: 1px solid #f0f0f0;
+      margin-bottom: 16px;
+      overflow: hidden;
     }
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-    .secure-box {
-      background: #f6ffed; border: 1px solid #b7eb8f; border-radius: 6px;
-      padding: 12px 16px; color: #135200;
+    .card-head {
+      padding: 14px 20px;
+      border-bottom: 1px solid #f0f0f0;
+      font-size: 16px;
+      font-weight: 600;
+      line-height: 1.4;
     }
-    .secure-box.ca { background: #fff2e8; border-color: #ffbb96; color: #612500; }
+    .card-body {
+      padding: 20px;
+    }
+
+    /* 提示条 */
+    .alert {
+      padding: 10px 14px;
+      border-radius: 6px;
+      margin-bottom: 16px;
+      border: 1px solid transparent;
+      font-size: 13.5px;
+      line-height: 1.55;
+    }
+    .alert-info {
+      background: #e6f4ff;
+      border-color: #91caff;
+      color: #0958d9;
+    }
+    .alert-info .alert-desc {
+      color: rgba(0, 0, 0, 0.65);
+      margin-top: 2px;
+    }
+
+    /* 表单网格 */
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px 16px;
+      margin-bottom: 16px;
+    }
+    .form-item {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .form-item label {
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+    .form-item input {
+      width: 100%;
+      height: 34px;
+      padding: 4px 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 14px;
+      outline: none;
+      background: #fff;
+      color: var(--text);
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+    .form-item input:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px rgba(22, 119, 255, 0.12);
+    }
+
+    /* 描述表 */
+    .desc-table {
+      border: 1px solid #f0f0f0;
+      border-radius: 6px;
+      overflow: hidden;
+    }
+    .desc-row {
+      display: grid;
+      grid-template-columns: 150px minmax(0, 1fr);
+      border-bottom: 1px solid #f0f0f0;
+    }
+    .desc-row:last-child { border-bottom: none; }
+    .desc-label {
+      background: #fafafa;
+      padding: 10px 14px;
+      font-size: 13px;
+      color: var(--text-secondary);
+      border-right: 1px solid #f0f0f0;
+      word-break: break-word;
+    }
+    .desc-value {
+      padding: 10px 14px;
+      font-size: 13px;
+      min-width: 0;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+
+    /* 标签 */
+    .tag {
+      display: inline-block;
+      padding: 1px 8px;
+      font-size: 12px;
+      line-height: 20px;
+      border-radius: 4px;
+      border: 1px solid transparent;
+      margin: 2px 4px 2px 0;
+      white-space: nowrap;
+    }
+    .tag-blue { background: #e6f4ff; border-color: #91caff; color: #0958d9; }
+    .tag-green { background: #f6ffed; border-color: #b7eb8f; color: #389e0d; }
+    .tag-red { background: #fff2f0; border-color: #ffccc7; color: #cf1322; }
+    .tag-orange { background: #fff7e6; border-color: #ffd591; color: #d46b08; }
+
+    /* 命令块 */
+    .cmd-block { margin-bottom: 22px; }
+    .cmd-block:last-child { margin-bottom: 0; }
+    .cmd-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 8px;
+    }
+    .cmd-title {
+      font-weight: 600;
+      font-size: 14px;
+    }
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 32px;
+      padding: 4px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #fff;
+      color: var(--text);
+      font-size: 13.5px;
+      cursor: pointer;
+      transition: all 0.2s;
+      white-space: nowrap;
+      user-select: none;
+    }
+    .btn:hover {
+      border-color: var(--primary);
+      color: var(--primary);
+    }
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+    }
+    .btn-primary:hover {
+      background: var(--primary-hover);
+      border-color: var(--primary-hover);
+      color: #fff;
+    }
+
+    .code {
+      background: #0d1117;
+      color: #c9d1d9;
+      padding: 14px 16px;
+      border-radius: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      font-size: 12.5px;
+      line-height: 1.65;
+      overflow-x: auto;
+      max-width: 100%;
+      margin: 0;
+      white-space: pre;
+      -webkit-overflow-scrolling: touch;
+      tab-size: 2;
+    }
+    .code.light {
+      background: #f6f8fa;
+      color: #24292f;
+      border: 1px solid #d0d7de;
+    }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .tip {
+      color: var(--text-muted);
+      font-size: 12px;
+      margin: 8px 0 0;
+      overflow-wrap: anywhere;
+    }
+    .muted {
+      color: var(--text-secondary);
+      margin: 0 0 14px;
+      font-size: 13.5px;
+    }
+
+    /* 部署提示段落 */
+    .tip-paragraph { margin: 0 0 12px; line-height: 1.65; }
+    .tip-paragraph:last-child { margin-bottom: 0; }
+    .danger-text { color: #cf1322; }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      top: 20px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-20px);
+      background: #fff;
+      color: var(--text);
+      padding: 9px 16px;
+      border-radius: 8px;
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.12);
+      font-size: 14px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s, transform 0.25s;
+      z-index: 9999;
+      max-width: 90vw;
+      text-align: center;
+    }
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+    .toast.error { color: #cf1322; }
+
+    /* 小屏适配 */
+    @media (max-width: 768px) {
+      .page-content { padding: 12px; }
+      .card-body { padding: 14px; }
+      .card-head { padding: 12px 14px; font-size: 15px; }
+      .code { font-size: 12px; padding: 12px; }
+      .desc-row { grid-template-columns: 110px minmax(0, 1fr); }
+      .desc-label, .desc-value { padding: 8px 10px; }
+    }
+    @media (max-width: 576px) {
+      .page-header { padding: 10px 12px; }
+      .page-content { padding: 10px; }
+      .card-body { padding: 12px; }
+      .form-grid { grid-template-columns: 1fr; }
+      .form-item input { font-size: 16px; }
+    }
   </style>
 </head>
 <body>
 
-<div id="app">
-  <div class="page-header">
-    跟随角色 OTMC Client 密钥与 CSR 生成器
-  </div>
-
-  <div class="page-content">
-
-    <a-alert
-      v-if="!cryptoOk" type="error" show-icon style="margin-bottom: 16px"
-      message="当前环境不支持 Web Crypto API（需要使用 HTTPS 或 localhost 访问）"
-    ></a-alert>
-    <a-alert
-      v-if="!indexedDbOk" type="error" show-icon style="margin-bottom: 16px"
-      message="当前环境不支持 IndexedDB，无法安全存储密钥"
-    ></a-alert>
-
-    <!-- ① 证书类型 + Subject -->
-    <a-card class="section" title="① 证书类型与 Subject (DN)">
-      <a-segmented
-        v-model:value="currentTypeKey"
-        :options="typeOptions"
-        block
-        style="margin-bottom: 12px"
-        @change="onTypeChange"
-      />
-      <a-typography-paragraph type="secondary" style="margin: 0 0 16px">
-        {{ currentType.hint }}
-      </a-typography-paragraph>
-
-      <a-form layout="vertical">
-        <a-row :gutter="16">
-          <a-col :xs="24" :sm="12" :md="8" v-for="f in subjectFields" :key="f.key">
-            <a-form-item :label="f.label">
-              <a-input v-model:value="form[f.key]" :placeholder="f.placeholder" allow-clear />
-            </a-form-item>
-          </a-col>
-        </a-row>
-      </a-form>
-
-      <a-descriptions :column="1" size="small" bordered>
-        <a-descriptions-item label="Subject 字符串">
-          <span class="mono">{{ subjectString || '(空)' }}</span>
-        </a-descriptions-item>
-        <a-descriptions-item label="密钥算法">
-          ECDSA P-384（secp384r1）· 签名摘要 SHA-384 · 私钥不可导出
-        </a-descriptions-item>
-        <a-descriptions-item label="证书用途">
-          <a-tag v-if="currentType.pathLen !== null" color="red">
-            CA:TRUE · pathlen:{{ currentType.pathLen }} · 可签发下级证书
-          </a-tag>
-          <a-tag v-else color="blue">End-Entity · clientAuth</a-tag>
-        </a-descriptions-item>
-        <a-descriptions-item label="等价 openssl">
-          <span class="mono">
-            openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:secp384r1 -out {{ currentType.filePrefix }}.key
-          </span>
-        </a-descriptions-item>
-      </a-descriptions>
-    </a-card>
-
-    <!-- ② 生成 -->
-    <a-card class="section" title="② 生成 / 存储">
-      <a-space wrap>
-        <a-button type="primary" :loading="loading" :disabled="!cryptoOk || !indexedDbOk" @click="onGenerate">
-          生成密钥对与 CSR
-        </a-button>
-        <a-button :loading="loading" :disabled="!hasStored || !indexedDbOk" @click="onLoad">
-          从 IndexedDB 加载
-        </a-button>
-        <a-button danger :disabled="(!hasStored && !hasResult) || !indexedDbOk" @click="onClear">
-          清除 IndexedDB 中的密钥
-        </a-button>
-      </a-space>
-
-      <a-typography-paragraph type="secondary" style="margin: 12px 0 0">
-        ⚠️ 私钥始终以<b>不可导出</b>模式生成并存入 IndexedDB，无法被浏览器导出为 .key 文件。
-        重新生成会<b>覆盖</b>当前证书类型已有的密钥，旧密钥将永久丢失，且无法恢复。
-      </a-typography-paragraph>
-    </a-card>
-
-    <!-- ③ 结果 -->
-    <a-card v-if="hasResult" class="section" title="③ 结果">
-      <a-descriptions :column="2" size="small" bordered style="margin-bottom: 16px">
-        <a-descriptions-item label="证书类型">{{ currentType.label }}</a-descriptions-item>
-        <a-descriptions-item label="生成时间">{{ result.createdAt }}</a-descriptions-item>
-        <a-descriptions-item label="IndexedDB Record" :span="2">
-          <span class="mono">{{ dbName }} / {{ currentType.recordKey }}</span>
-        </a-descriptions-item>
-        <a-descriptions-item label="Subject" :span="2">
-          <span class="mono">{{ result.subject }}</span>
-        </a-descriptions-item>
-        <a-descriptions-item label="私钥类型" :span="2">
-          <a-tag color="green">不可导出（extractable=false）</a-tag>
-          <a-tag v-if="currentType.isCa" color="red" style="margin-left: 6px">CA 密钥</a-tag>
-        </a-descriptions-item>
-      </a-descriptions>
-
-      <!-- 私钥（始终不可导出） -->
-      <div class="pem-block">
-        <div class="pem-head">
-          <span>
-            <a-typography-text strong>私钥</a-typography-text>
-            <a-tag color="green" style="margin-left: 8px">不可导出</a-tag>
-            <a-tag v-if="currentType.isCa" color="red" style="margin-left: 4px">CA 密钥</a-tag>
-          </span>
-        </div>
-        <div class="secure-box" :class="{ ca: currentType.isCa }">
-          🔒 私钥为不可导出 CryptoKey，已安全存储在 IndexedDB 中。
-          浏览器拒绝任何 <span class="mono">exportKey()</span> 读取私钥明文的请求；
-          页面仅保留 <span class="mono">sign()</span> 签名能力。无法下载 .key 文件。
-          <template v-if="currentType.isCa">
-            <br/>该密钥用于签发下级证书，请妥善保管 IndexedDB 所在浏览器配置。
-          </template>
-        </div>
-      </div>
-
-      <!-- 公钥 -->
-      <div class="pem-block" v-if="result.publicKeyPem">
-        <div class="pem-head">
-          <span>
-            <a-typography-text strong>公钥 (SPKI)</a-typography-text>
-            <a-tag color="blue" style="margin-left: 8px">{{ currentType.filePrefix }}.pub</a-tag>
-          </span>
-          <a-space>
-            <a-button size="small" @click="copyText(result.publicKeyPem)">复制</a-button>
-            <a-button size="small" @click="downloadFile(currentType.filePrefix + '.pub', result.publicKeyPem)">下载</a-button>
-          </a-space>
-        </div>
-        <a-textarea :rows="6" :value="result.publicKeyPem" readonly class="pem-text" />
-      </div>
-
-      <!-- CSR -->
-      <div class="pem-block" v-if="result.csrPem">
-        <div class="pem-head">
-          <span>
-            <a-typography-text strong>CSR (PKCS#10 · SHA-384)</a-typography-text>
-            <a-tag color="blue" style="margin-left: 8px">{{ currentType.filePrefix }}.csr</a-tag>
-          </span>
-          <a-space>
-            <a-button size="small" @click="copyText(result.csrPem)">复制</a-button>
-            <a-button size="small" @click="downloadFile(currentType.filePrefix + '.csr', result.csrPem)">下载</a-button>
-          </a-space>
-        </div>
-        <a-textarea :rows="7" :value="result.csrPem" readonly class="pem-text" />
-      </div>
-
-      <a-divider />
-
-      <a-collapse ghost>
-        <a-collapse-panel
-          key="1"
-          :header="`对应的 CA 签发命令（${currentType.caLabel} 签发）`"
-        >
-          <a-typography-paragraph type="secondary" style="margin: 0 0 8px">
-            前置条件：CSR 与下列扩展文件保存在同一目录，签发 CA 的证书与私钥也在同一目录：
-            <span class="mono">{{ currentType.caName }}.crt</span> /
-            <span class="mono">{{ currentType.caName }}.key</span>
-          </a-typography-paragraph>
-
-          <a-typography-paragraph style="margin: 0 0 4px">
-            扩展文件 <span class="mono">{{ currentType.filePrefix }}.ext</span>：
-          </a-typography-paragraph>
-          <pre class="mono" style="margin: 0 0 12px; white-space: pre-wrap">{{ currentType.extFile }}</pre>
-
-          <a-typography-paragraph style="margin: 0 0 4px">
-            签发命令：
-          </a-typography-paragraph>
-          <pre class="mono" style="margin:0; white-space:pre-wrap">{{ signCommand }}</pre>
-        </a-collapse-panel>
-      </a-collapse>
-
-      <a-typography-paragraph type="secondary" style="margin: 12px 0 0">
-        注意 1：CSR 本身不携带证书扩展。签发时请使用上方展示的
-        <span class="mono">{{ currentType.filePrefix }}.ext</span>
-        （{{ currentType.extDescription }}），与 bash 脚本保持一致。
-      </a-typography-paragraph>
-      <a-typography-paragraph type="secondary" style="margin: 0">
-        注意 2：从 IndexedDB 加载时会用私钥<b>重新签名</b>生成新的 CSR（ECDSA 签名具有随机性），
-        Subject 与公钥保持不变，新旧 CSR 均可被 CA 签发为等效证书。
-      </a-typography-paragraph>
-    </a-card>
-
-    <!-- ④ 安全说明 -->
-    <a-card class="section" title="④ 关于此安全方案的边界说明">
-      <a-typography-paragraph>
-        <b>适用场景</b>：私钥仅需在<b>当前浏览器内</b>完成签名操作，且不需要将 .key 文件分发给其他 MQTT 客户端。
-      </a-typography-paragraph>
-      <a-typography-paragraph>
-        <b>不适用场景</b>：需要把私钥交给 mosquitto_pub、mqtt.js（Node）、ESP32 等外部 MQTT 客户端。
-        本页面不提供私钥导出能力；这类场景请在服务器侧用 openssl 生成私钥与 CSR。
-      </a-typography-paragraph>
-      <a-typography-paragraph type="danger" style="margin-bottom: 0">
-        <b>威胁模型</b>：非导出密钥可防止私钥字节被 XSS 读取并外传；但恶意脚本仍可调用
-        <span class="mono">crypto.subtle.sign()</span> 对任意数据签名（“代理签名”）。
-        若你的应用需要抵抗此攻击，请使用 BFF 模式，由服务器持有私钥。
-        对于 <b>Space 1st/2nd-Level CA</b> 这类高价值密钥，更建议在离线/HSM 环境用 openssl 生成并保管。
-      </a-typography-paragraph>
-    </a-card>
-  </div>
+<div class="page-header">
+  跟随角色 OTMC Client 证书生成命令 · OpenSSL（边缘设备）
 </div>
 
-<!-- 1. Day.js + 插件 -->
-<script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.10/dayjs.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.10/plugin/customParseFormat.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.10/plugin/weekday.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.10/plugin/localeData.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.10/plugin/weekOfYear.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.10/plugin/weekYear.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.10/plugin/advancedFormat.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.10/plugin/quarterOfYear.js"></script>
+<div class="page-content">
+
+  <div class="alert alert-info">
+    <div><strong>本页为边缘设备上的 OpenSSL 命令参考（跟随角色 · Client Leaf）</strong></div>
+    <div class="alert-desc">
+      浏览器不会生成或保存任何私钥。请将下方命令复制到边缘设备（如树莓派 / Linux 网关 / ESP32 主机）的 shell 中执行。
+    </div>
+  </div>
+
+  <!-- ① Subject -->
+  <div class="card">
+    <div class="card-head">① 证书类型与 Subject (DN)</div>
+    <div class="card-body">
+      <p class="muted" id="typeHint"></p>
+
+      <div class="form-grid" id="subjectForm"></div>
+
+      <div class="desc-table">
+        <div class="desc-row">
+          <div class="desc-label">证书类型</div>
+          <div class="desc-value"><span class="tag tag-blue">Client Leaf（跟随角色）</span></div>
+        </div>
+        <div class="desc-row">
+          <div class="desc-label">Subject 字符串</div>
+          <div class="desc-value"><span class="mono" id="subjectStringText"></span></div>
+        </div>
+        <div class="desc-row">
+          <div class="desc-label">密钥算法</div>
+          <div class="desc-value">ECDSA P-384（secp384r1）· 签名摘要 SHA-384</div>
+        </div>
+        <div class="desc-row">
+          <div class="desc-label">签发 CA</div>
+          <div class="desc-value" id="issuerText"></div>
+        </div>
+        <div class="desc-row">
+          <div class="desc-label">证书用途</div>
+          <div class="desc-value" id="usageTags"></div>
+        </div>
+        <div class="desc-row">
+          <div class="desc-label">扩展配置</div>
+          <div class="desc-value"><span class="mono" id="extDescText"></span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ② 前置条件与产物 -->
+  <div class="card">
+    <div class="card-head">② 前置条件与产物</div>
+    <div class="card-body">
+      <div class="desc-table">
+        <div class="desc-row">
+          <div class="desc-label">运行环境</div>
+          <div class="desc-value mono">OpenSSL 1.1.1+ 或 3.x（支持 secp384r1 / SHA-384）</div>
+        </div>
+        <div class="desc-row">
+          <div class="desc-label">工作目录</div>
+          <div class="desc-value mono">可写；CA 证书与私钥可访问</div>
+        </div>
+        <div class="desc-row">
+          <div class="desc-label">签发 CA 证书</div>
+          <div class="desc-value mono" id="issuerCertText"></div>
+        </div>
+        <div class="desc-row">
+          <div class="desc-label">签发 CA 私钥</div>
+          <div class="desc-value mono" id="issuerKeyText"></div>
+        </div>
+        <div class="desc-row">
+          <div class="desc-label">生成的产物</div>
+          <div class="desc-value" id="outputsTags"></div>
+        </div>
+        <div class="desc-row">
+          <div class="desc-label">依赖的上级 CA 文件</div>
+          <div class="desc-value" id="caFilesTags"></div>
+        </div>
+      </div>
+
+      <p class="tip" id="prereqNote" style="margin-top:12px"></p>
+    </div>
+  </div>
+
+  <!-- ③ 生成步骤 -->
+  <div class="card">
+    <div class="card-head">③ 生成步骤</div>
+    <div class="card-body">
+
+      <div class="cmd-block">
+        <div class="cmd-head">
+          <span class="cmd-title">
+            步骤 1 · 生成 ECDSA P-384 私钥
+            <span class="tag tag-green">不可导出</span>
+          </span>
+          <button class="btn" data-copy-target="pre-keygen">复制</button>
+        </div>
+        <pre class="code" id="pre-keygen"></pre>
+        <p class="tip">私钥使用 secp384r1 曲线，与 CA 链的签名算法一致；chmod 600 防止被同机其他用户读取。</p>
+      </div>
+
+      <div class="cmd-block">
+        <div class="cmd-head">
+          <span class="cmd-title">步骤 2 · 生成 CSR（PKCS#10 · SHA-384）</span>
+          <button class="btn" data-copy-target="pre-csr">复制</button>
+        </div>
+        <pre class="code" id="pre-csr"></pre>
+        <p class="tip">CSR 中只包含公钥与 Subject，不携带扩展；扩展在签发时由 .ext 文件注入。</p>
+      </div>
+
+      <div class="cmd-block">
+        <div class="cmd-head">
+          <span class="cmd-title" id="title-ext">步骤 3 · 写入扩展文件</span>
+          <div class="btn-row">
+            <button class="btn" data-copy-target="pre-ext">复制</button>
+            <button class="btn" data-download-target="pre-ext" data-filename-template="{prefix}.ext">下载</button>
+          </div>
+        </div>
+        <pre class="code light" id="pre-ext"></pre>
+        <p class="tip" id="tip-ext"></p>
+      </div>
+
+      <div class="cmd-block">
+        <div class="cmd-head">
+          <span class="cmd-title" id="title-sign">步骤 4 · 签发证书</span>
+          <button class="btn" data-copy-target="pre-sign">复制</button>
+        </div>
+        <pre class="code" id="pre-sign"></pre>
+        <p class="tip" id="tip-sign"></p>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ④ 一键脚本 -->
+  <div class="card">
+    <div class="card-head">④ 一键脚本（可直接下载到边缘设备执行）</div>
+    <div class="card-body">
+      <div class="btn-row" style="margin-bottom: 12px">
+        <button class="btn btn-primary" id="btnDownloadSh" data-download-target="pre-fullScript" data-filename-template="gen-{prefix}.sh">
+          下载脚本
+        </button>
+        <button class="btn" data-copy-target="pre-fullScript">复制全部命令</button>
+      </div>
+      <pre class="code" id="pre-fullScript"></pre>
+      <p class="tip" id="tip-fullScript"></p>
+    </div>
+  </div>
+
+  <!-- ⑤ 验证与检查 -->
+  <div class="card">
+    <div class="card-head">⑤ 验证与检查</div>
+    <div class="card-body">
+
+      <div class="cmd-block">
+        <div class="cmd-head">
+          <span class="cmd-title">快速验证（直接签发者）</span>
+          <button class="btn" data-copy-target="pre-verify">复制</button>
+        </div>
+        <pre class="code" id="pre-verify"></pre>
+        <p class="tip" id="tip-verify"></p>
+      </div>
+
+      <div class="cmd-block" id="chainVerifyBlock">
+        <div class="cmd-head">
+          <span class="cmd-title">完整链验证（client-broker-inter 作为信任锚）</span>
+          <button class="btn" data-copy-target="pre-chainVerify">复制</button>
+        </div>
+        <pre class="code" id="pre-chainVerify"></pre>
+        <p class="tip">如果 client-broker-inter 本身还有更上级，请把 -CAfile 换成真正的根证书。</p>
+      </div>
+
+      <div class="cmd-block">
+        <div class="cmd-head">
+          <span class="cmd-title">检查 CSR / 证书内容 / 公私钥匹配</span>
+          <button class="btn" data-copy-target="pre-inspect">复制</button>
+        </div>
+        <pre class="code" id="pre-inspect"></pre>
+        <p class="tip">两行 SHA-256 输出一致，说明私钥与证书匹配。</p>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ⑥ 部署提示 -->
+  <div class="card">
+    <div class="card-head">⑥ 边缘设备部署提示</div>
+    <div class="card-body" id="deployTips"></div>
+  </div>
+
+</div>
+
+<div class="toast" id="toast"></div>
+
 <script>
-  dayjs.extend(dayjs_plugin_customParseFormat);
-  dayjs.extend(dayjs_plugin_weekday);
-  dayjs.extend(dayjs_plugin_localeData);
-  dayjs.extend(dayjs_plugin_weekOfYear);
-  dayjs.extend(dayjs_plugin_weekYear);
-  dayjs.extend(dayjs_plugin_advancedFormat);
-  dayjs.extend(dayjs_plugin_quarterOfYear);
-</script>
+(function () {
+  'use strict';
 
-<!-- 2. Vue 3 全局构建 -->
-<script src="https://cdn.jsdelivr.net/npm/vue@3.5.13/dist/vue.global.prod.js"></script>
-
-<!-- 3. Ant Design Vue V4 UMD -->
-<script src="https://cdn.jsdelivr.net/npm/ant-design-vue@4.2.6/dist/antd.min.js"></script>
-
-<!-- 4. 业务脚本 -->
-<script>
-const { createApp, reactive, ref, computed, onMounted } = Vue;
-const { message } = antd;
-
-const textEncoder = new TextEncoder();
-
-function concatBytes(...chunks) {
-  const total = chunks.reduce((n, c) => n + c.length, 0);
-  const out = new Uint8Array(total);
-  let off = 0;
-  for (const c of chunks) { out.set(c, off); off += c.length; }
-  return out;
-}
-
-function derLength(len) {
-  if (len < 0x80) return new Uint8Array([len]);
-  const tmp = [];
-  let n = len;
-  while (n > 0) { tmp.unshift(n & 0xff); n = Math.floor(n / 256); }
-  return new Uint8Array([0x80 | tmp.length, ...tmp]);
-}
-
-function tlv(tag, content) {
-  return concatBytes(new Uint8Array([tag]), derLength(content.length), content);
-}
-
-const derSequence = (...items) => tlv(0x30, concatBytes(...items));
-const derSet = (...items) => tlv(0x31, concatBytes(...items));
-
-function derInteger(bytes) {
-  let i = 0;
-  while (i < bytes.length - 1 && bytes[i] === 0) i++;
-  let v = bytes.subarray(i);
-  if (v[0] & 0x80) v = concatBytes(new Uint8Array([0x00]), v);
-  return tlv(0x02, v);
-}
-
-function derOid(oidStr) {
-  const parts = oidStr.split('.').map(Number);
-  const bytes = [40 * parts[0] + parts[1]];
-  for (let i = 2; i < parts.length; i++) {
-    let n = parts[i];
-    const buf = [n & 0x7f];
-    n = Math.floor(n / 128);
-    while (n > 0) { buf.unshift((n & 0x7f) | 0x80); n = Math.floor(n / 128); }
-    bytes.push(...buf);
-  }
-  return tlv(0x06, new Uint8Array(bytes));
-}
-
-const derUtf8 = (s) => tlv(0x0c, textEncoder.encode(s));
-const derBitString = (bytes) => tlv(0x03, concatBytes(new Uint8Array([0x00]), bytes));
-
-function ecdsaRawToDer(raw) {
-  const half = raw.length / 2;
-  return derSequence(
-    derInteger(raw.subarray(0, half)),
-    derInteger(raw.subarray(half, half * 2))
-  );
-}
-
-function pemFromDer(der, label) {
-  let binary = '';
-  const CHUNK = 0x8000;
-  for (let i = 0; i < der.length; i += CHUNK) {
-    binary += String.fromCharCode.apply(null, der.subarray(i, i + CHUNK));
-  }
-  const b64 = btoa(binary);
-  const lines = (b64.match(/.{1,64}/g) || []).join('\n');
-  return `-----BEGIN ${label}-----\n${lines}\n-----END ${label}-----`;
-}
-
-function toUint8Array(x) {
-  if (x instanceof Uint8Array) return x;
-  if (x instanceof ArrayBuffer) return new Uint8Array(x);
-  if (ArrayBuffer.isView(x)) return new Uint8Array(x.buffer, x.byteOffset, x.byteLength);
-  return new Uint8Array(x);
-}
-
-const ATTR_OIDS = {
-  C: '2.5.4.6', ST: '2.5.4.8', L: '2.5.4.7',
-  O: '2.5.4.10', OU: '2.5.4.11', CN: '2.5.4.3',
-};
-const OID_ECDSA_WITH_SHA384 = '1.2.840.10045.4.3.3';
-
-async function buildCsrPem(subjectAttrs, publicKeySpki, privateKey) {
-  const spki = toUint8Array(publicKeySpki);
-
-  const rdnSeq = subjectAttrs
-    .filter((a) => a.value)
-    .map((a) => {
-      const oid = ATTR_OIDS[a.key];
-      if (!oid) throw new Error('不支持的 Subject 属性: ' + a.key);
-      return derSet(derSequence(derOid(oid), derUtf8(a.value)));
-    });
-  const subject = derSequence(...rdnSeq);
-
-  const cri = derSequence(
-    derInteger(new Uint8Array([0x00])),
-    subject,
-    spki,
-    tlv(0xa0, new Uint8Array(0))
-  );
-
-  const rawSig = new Uint8Array(
-    await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-384' }, privateKey, cri)
-  );
-  const sigDer = ecdsaRawToDer(rawSig);
-
-  const csrDer = derSequence(
-    cri,
-    derSequence(derOid(OID_ECDSA_WITH_SHA384)),
-    derBitString(sigDer)
-  );
-
-  return pemFromDer(csrDer, 'CERTIFICATE REQUEST');
-}
-
-// ---------------------------------------------------------------------------
-// 证书类型定义（与 bash 脚本一一对应）
-// 顺序遵循签发链：1st-Level CA → 2nd-Level CA → Leaf
-// ---------------------------------------------------------------------------
-const CERT_TYPES = {
-  'space-top': {
-    label: 'Space 1st-Level CA',
-    hint: '由 Client Broker Intermediate CA（client-broker-inter）签发，自身 CA:TRUE、pathlen:2，用于签发 Space 2nd-Level CA。对应脚本第 3 节。',
-    recordKey: 'client-space-top',
-    filePrefix: 'client-space-top',
+  // -------------------------------------------------------------------------
+  // 跟随角色 —— 仅保留 Client Leaf 证书
+  // -------------------------------------------------------------------------
+  const CERT_TYPE = {
+    label: 'Client Leaf（跟随角色）',
+    filePrefix: 'client-follower-leaf',
+    issuerName: 'client-space-inter',
+    issuerLabel: 'Space 2nd-Level CA',
+    rootCA: 'client-broker-inter',
+    untrusted: ['client-space-top.crt', 'client-space-inter.crt'],
     subjectDefaults: {
       C: 'JP', ST: 'Tokyo', L: '', O: 'Client', OU: '',
-      CN: 'OTMC-Client_Intermediate_4_Space_1st_level_Cert',
+      CN: 'OTMC-Client_Follower_Leaf_4_Space_3rd_level_Cert'
     },
-    isCa: true,
-    pathLen: 2,
-    caName: 'client-broker-inter',
-    caLabel: 'Client Broker Intermediate CA',
-    extDescription: 'basicConstraints=critical,CA:TRUE,pathlen:2、keyUsage=critical,keyCertSign,cRLSign',
-    extFile: [
-      '[ v3_req ]',
-      'authorityKeyIdentifier = keyid,issuer',
-      'basicConstraints = critical, CA:TRUE, pathlen:2',
-      'keyUsage = critical, keyCertSign, cRLSign',
-      'subjectKeyIdentifier = hash',
-    ].join('\n'),
-  },
-  'space-inter': {
-    label: 'Space 2nd-Level CA',
-    hint: '由 Space 1st-Level CA（client-space-top）签发，自身 CA:TRUE、pathlen:0，用于签发 Client Leaf 终端证书。对应脚本第 4 节。',
-    recordKey: 'client-space-inter',
-    filePrefix: 'client-space-inter',
-    subjectDefaults: {
-      C: 'JP', ST: 'Tokyo', L: '', O: 'Client', OU: '',
-      CN: 'OTMC-Client_Intermediate_4_Space_2nd_level_Cert',
-    },
-    isCa: true,
-    pathLen: 0,
-    caName: 'client-space-top',
-    caLabel: 'Space 1st-Level CA',
-    extDescription: 'basicConstraints=critical,CA:TRUE,pathlen:0、keyUsage=critical,keyCertSign,cRLSign',
-    extFile: [
-      '[ v3_req ]',
-      'authorityKeyIdentifier = keyid,issuer',
-      'basicConstraints = critical, CA:TRUE, pathlen:0',
-      'keyUsage = critical, keyCertSign, cRLSign',
-      'subjectKeyIdentifier = hash',
-    ].join('\n'),
-  },
-  'client-leaf': {
-    label: 'Client Leaf',
-    hint: '由 Space 2nd-Level CA（client-space-inter）签发，用于 MQTT mTLS 客户端身份。',
-    recordKey: 'client-space-leaf',
-    filePrefix: 'client-space-leaf',
-    subjectDefaults: {
-      C: 'JP', ST: 'Tokyo', L: '', O: 'Client', OU: '',
-      CN: 'OTMC-Client_Leaf_4_Space_3rd_level_Cert',
-    },
-    isCa: false,
-    pathLen: null,
-    caName: 'client-space-inter',
-    caLabel: 'Space 2nd-Level CA',
-    extDescription: 'basicConstraints=CA:FALSE、keyUsage=critical,digitalSignature、extendedKeyUsage=clientAuth',
+    hint: '由 Space 2nd-Level CA（client-space-inter）签发，用于 MQTT mTLS 客户端身份。边缘设备长期使用的就是这一层。',
+    extDescription: 'basicConstraints=CA:FALSE；keyUsage=critical,digitalSignature；extendedKeyUsage=clientAuth',
     extFile: [
       '[ v3_req ]',
       'basicConstraints = CA:FALSE',
       'keyUsage = critical, digitalSignature',
       'extendedKeyUsage = clientAuth',
       'subjectKeyIdentifier = hash',
-      'authorityKeyIdentifier = keyid,issuer',
+      'authorityKeyIdentifier = keyid,issuer'
     ].join('\n'),
-  },
-};
+    validityDays: 36500,
+    outputs: [
+      'client-follower-leaf.key',
+      'client-follower-leaf.csr',
+      'client-follower-leaf.ext',
+      'client-follower-leaf.crt'
+    ]
+  };
 
-const DB_NAME = 'mqtt-mtls-keystore';
-const DB_VERSION = 1;
-const STORE_NAME = 'keys';
+  const subjectFields = [
+    { key: 'C',  label: 'C (Country)',           placeholder: 'JP' },
+    { key: 'ST', label: 'ST (State / Province)', placeholder: 'Tokyo' },
+    { key: 'L',  label: 'L (Locality)',          placeholder: '(可选)' },
+    { key: 'O',  label: 'O (Organization)',      placeholder: 'Client' },
+    { key: 'OU', label: 'OU (Org Unit)',         placeholder: '(可选)' },
+    { key: 'CN', label: 'CN (Common Name)',      placeholder: '' }
+  ];
 
-function openDB() {
-  return new Promise((resolve, reject) => {
-    if (!('indexedDB' in window)) return reject(new Error('IndexedDB 不可用'));
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME);
-      }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
+  const state = {
+    form: Object.assign({}, CERT_TYPE.subjectDefaults)
+  };
 
-async function dbGet(key) {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readonly');
-    const req = tx.objectStore(STORE_NAME).get(key);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
+  function subjectString() {
+    return subjectFields
+      .filter(function (f) { return (state.form[f.key] || '').trim() !== ''; })
+      .map(function (f) { return '/' + f.key + '=' + state.form[f.key].trim(); })
+      .join('');
+  }
 
-async function dbPut(key, value) {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).put(value, key);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
-}
+  function safeSubject() {
+    return subjectString() || '/C=JP/ST=Tokyo/O=Client/CN=OTMC-Client_Follower_Leaf';
+  }
 
-async function dbDelete(key) {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).delete(key);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
-}
+  // -------------------------------------------------------------------------
+  // 命令生成
+  // -------------------------------------------------------------------------
+  function buildKeyGenCmd() {
+    return [
+      'openssl genpkey \\',
+      '  -algorithm EC \\',
+      '  -pkeyopt ec_paramgen_curve:secp384r1 \\',
+      '  -out ' + CERT_TYPE.filePrefix + '.key',
+      '',
+      'chmod 600 ' + CERT_TYPE.filePrefix + '.key'
+    ].join('\n');
+  }
 
-const app = createApp({
-  setup() {
-    const subjectFields = [
-      { key: 'C',  label: 'C (Country)',          placeholder: 'JP' },
-      { key: 'ST', label: 'ST (State / Province)', placeholder: 'Tokyo' },
-      { key: 'L',  label: 'L (Locality)',          placeholder: '(可选)' },
-      { key: 'O',  label: 'O (Organization)',      placeholder: 'Client' },
-      { key: 'OU', label: 'OU (Org Unit)',         placeholder: '(可选)' },
-      { key: 'CN', label: 'CN (Common Name)',      placeholder: '' },
+  function buildCsrCmd() {
+    return [
+      'openssl req -new \\',
+      '  -key ' + CERT_TYPE.filePrefix + '.key \\',
+      '  -sha384 \\',
+      '  -out ' + CERT_TYPE.filePrefix + '.csr \\',
+      '  -subj "' + safeSubject() + '"'
+    ].join('\n');
+  }
+
+  function buildSignCmd() {
+    return [
+      'openssl x509 -req \\',
+      '  -in ' + CERT_TYPE.filePrefix + '.csr \\',
+      '  -CA ' + CERT_TYPE.issuerName + '.crt \\',
+      '  -CAkey ' + CERT_TYPE.issuerName + '.key \\',
+      '  -CAcreateserial \\',
+      '  -sha384 \\',
+      '  -days ' + CERT_TYPE.validityDays + ' \\',
+      '  -out ' + CERT_TYPE.filePrefix + '.crt \\',
+      '  -extfile ' + CERT_TYPE.filePrefix + '.ext \\',
+      '  -extensions v3_req'
+    ].join('\n');
+  }
+
+  function buildVerifyCmd() {
+    return 'openssl verify -CAfile ' + CERT_TYPE.issuerName + '.crt ' + CERT_TYPE.filePrefix + '.crt';
+  }
+
+  function buildChainVerifyCmd() {
+    var parts = [
+      'openssl verify \\',
+      '  -CAfile ' + CERT_TYPE.rootCA + '.crt \\'
     ];
-
-    const typeOptions = Object.entries(CERT_TYPES).map(([value, t]) => ({
-      label: t.label,
-      value,
-    }));
-
-    const currentTypeKey = ref('client-leaf');
-    const currentType = computed(() => CERT_TYPES[currentTypeKey.value]);
-
-    const form = reactive({ ...CERT_TYPES['client-leaf'].subjectDefaults });
-
-    const result = reactive({
-      csrPem: '',
-      publicKeyPem: '',
-      subject: '',
-      createdAt: '',
-    });
-
-    const loading = ref(false);
-    const hasStored = ref(false);
-    const cryptoOk = ref(true);
-    const indexedDbOk = ref(true);
-
-    const hasResult = computed(() => !!(result.csrPem || result.publicKeyPem));
-
-    const subjectString = computed(() =>
-      subjectFields
-        .filter((f) => form[f.key])
-        .map((f) => `/${f.key}=${form[f.key]}`)
-        .join('')
-    );
-
-    const signCommand = computed(() => {
-      const t = currentType.value;
-      return `openssl x509 -req \\
-  -in ${t.filePrefix}.csr \\
-  -CA ${t.caName}.crt \\
-  -CAkey ${t.caName}.key \\
-  -CAcreateserial \\
-  -sha384 \\
-  -days 36500 \\
-  -out ${t.filePrefix}.crt \\
-  -extfile ${t.filePrefix}.ext \\
-  -extensions v3_req`;
-    });
-
-    function fillFormFromAttrs(attrs) {
-      if (!Array.isArray(attrs)) return;
-      attrs.forEach((a) => { if (a.key in form) form[a.key] = a.value; });
+    for (var i = 0; i < CERT_TYPE.untrusted.length; i++) {
+      parts.push('  -untrusted ' + CERT_TYPE.untrusted[i] + ' \\');
     }
+    parts.push('  ' + CERT_TYPE.filePrefix + '.crt');
+    return parts.join('\n');
+  }
 
-    async function checkStored() {
-      if (!indexedDbOk.value) { hasStored.value = false; return false; }
-      try {
-        const record = await dbGet(currentType.value.recordKey);
-        hasStored.value = !!(record && record.privateKey);
-        return hasStored.value;
-      } catch (e) {
-        hasStored.value = false;
-        return false;
-      }
-    }
+  function buildInspectCmd() {
+    return [
+      '# 查看 CSR 内容',
+      'openssl req -text -noout -in ' + CERT_TYPE.filePrefix + '.csr',
+      '',
+      '# 查看证书内容',
+      'openssl x509 -text -noout -in ' + CERT_TYPE.filePrefix + '.crt',
+      '',
+      '# 校验私钥与证书是否匹配（比对公钥哈希）',
+      'openssl x509 -in ' + CERT_TYPE.filePrefix + '.crt -pubkey -noout | openssl sha256',
+      'openssl pkey -in ' + CERT_TYPE.filePrefix + '.key -pubout | openssl sha256'
+    ].join('\n');
+  }
 
-    /**
-     * 从 IndexedDB 加载当前类型密钥并重新签名生成 CSR。
-     * @param {boolean} silent true 时不弹任何 message，仅更新状态并返回结果
-     * @returns {Promise<boolean>} 是否成功加载
-     */
-    async function loadFromDb(silent) {
-      const t = currentType.value;
-      loading.value = true;
-      try {
-        const record = await dbGet(t.recordKey);
-        if (!record || !record.privateKey) {
-          hasStored.value = false;
-          if (!silent) message.warning(`IndexedDB 中没有找到 ${t.label} 的密钥`);
-          return false;
-        }
+  function buildFullScript() {
+    var t = CERT_TYPE;
+    return [
+      '#!/usr/bin/env bash',
+      '# ============================================================',
+      '# ' + t.label + ' —— 在边缘设备上生成密钥、CSR 与证书',
+      '# 依赖：openssl 1.1.1+ / 3.x（支持 secp384r1 与 SHA-384）',
+      '# ============================================================',
+      'set -euo pipefail',
+      '',
+      '# 前置条件：',
+      '#   - 签发 CA 的证书与私钥已就绪：' + t.issuerName + '.crt / ' + t.issuerName + '.key',
+      '#   - 当前目录可写',
+      '',
+      '# 1) 生成 ECDSA P-384 私钥',
+      'openssl genpkey \\',
+      '  -algorithm EC \\',
+      '  -pkeyopt ec_paramgen_curve:secp384r1 \\',
+      '  -out ' + t.filePrefix + '.key',
+      'chmod 600 ' + t.filePrefix + '.key',
+      '',
+      '# 2) 生成 CSR (PKCS#10, SHA-384)',
+      'openssl req -new \\',
+      '  -key ' + t.filePrefix + '.key \\',
+      '  -sha384 \\',
+      '  -out ' + t.filePrefix + '.csr \\',
+      '  -subj "' + safeSubject() + '"',
+      '',
+      '# 3) 写入扩展文件',
+      "cat > " + t.filePrefix + ".ext <<'EOF'",
+      t.extFile,
+      'EOF',
+      '',
+      '# 4) 由 ' + t.issuerLabel + ' 签发',
+      'openssl x509 -req \\',
+      '  -in ' + t.filePrefix + '.csr \\',
+      '  -CA ' + t.issuerName + '.crt \\',
+      '  -CAkey ' + t.issuerName + '.key \\',
+      '  -CAcreateserial \\',
+      '  -sha384 \\',
+      '  -days ' + t.validityDays + ' \\',
+      '  -out ' + t.filePrefix + '.crt \\',
+      '  -extfile ' + t.filePrefix + '.ext \\',
+      '  -extensions v3_req',
+      '',
+      '# 5) 验证',
+      'openssl verify -CAfile ' + t.issuerName + '.crt ' + t.filePrefix + '.crt',
+      '',
+      '# 6) 检查证书内容',
+      'openssl x509 -text -noout -in ' + t.filePrefix + '.crt',
+      '',
+      'echo "[OK] ' + t.label + ' 生成完成：' + t.filePrefix + '.crt"',
+      ''
+    ].join('\n');
+  }
 
-        const csrPem = await buildCsrPem(
-          record.subjectAttrs,
-          record.publicKeySpki,
-          record.privateKey
-        );
+  // -------------------------------------------------------------------------
+  // DOM 渲染与更新
+  // -------------------------------------------------------------------------
+  var el = {
+    typeHint: document.getElementById('typeHint'),
+    subjectForm: document.getElementById('subjectForm'),
+    subjectStringText: document.getElementById('subjectStringText'),
+    issuerText: document.getElementById('issuerText'),
+    usageTags: document.getElementById('usageTags'),
+    extDescText: document.getElementById('extDescText'),
+    issuerCertText: document.getElementById('issuerCertText'),
+    issuerKeyText: document.getElementById('issuerKeyText'),
+    outputsTags: document.getElementById('outputsTags'),
+    caFilesTags: document.getElementById('caFilesTags'),
+    prereqNote: document.getElementById('prereqNote'),
+    preKeygen: document.getElementById('pre-keygen'),
+    preCsr: document.getElementById('pre-csr'),
+    titleExt: document.getElementById('title-ext'),
+    preExt: document.getElementById('pre-ext'),
+    tipExt: document.getElementById('tip-ext'),
+    titleSign: document.getElementById('title-sign'),
+    preSign: document.getElementById('pre-sign'),
+    tipSign: document.getElementById('tip-sign'),
+    btnDownloadSh: document.getElementById('btnDownloadSh'),
+    preFullScript: document.getElementById('pre-fullScript'),
+    tipFullScript: document.getElementById('tip-fullScript'),
+    preVerify: document.getElementById('pre-verify'),
+    tipVerify: document.getElementById('tip-verify'),
+    chainVerifyBlock: document.getElementById('chainVerifyBlock'),
+    preChainVerify: document.getElementById('pre-chainVerify'),
+    preInspect: document.getElementById('pre-inspect'),
+    deployTips: document.getElementById('deployTips'),
+    toast: document.getElementById('toast')
+  };
 
-        fillFormFromAttrs(record.subjectAttrs);
+  function renderSubjectForm() {
+    el.subjectForm.innerHTML = '';
+    subjectFields.forEach(function (f) {
+      var wrap = document.createElement('div');
+      wrap.className = 'form-item';
 
-        Object.assign(result, {
-          csrPem,
-          publicKeyPem: pemFromDer(toUint8Array(record.publicKeySpki), 'PUBLIC KEY'),
-          subject: record.subject || '',
-          createdAt: record.createdAt || '',
-        });
+      var label = document.createElement('label');
+      label.textContent = f.label;
+      label.setAttribute('for', 'input-' + f.key);
 
-        hasStored.value = true;
-        if (!silent) message.success(`已从 IndexedDB 加载 ${t.label} 密钥并重新生成 CSR 签名`);
-        return true;
-      } catch (e) {
-        console.error(e);
-        // 记录存在但 CryptoKey 无法使用（如浏览器重启后句柄失效）
-        if (!silent) message.error('加载失败：' + (e && e.message ? e.message : e));
-        return false;
-      } finally {
-        loading.value = false;
-      }
-    }
-
-    async function onTypeChange() {
-      const t = currentType.value;
-
-      // 1. 重置表单为当前类型的默认 Subject
-      Object.assign(form, t.subjectDefaults);
-
-      // 2. 清空结果区
-      Object.assign(result, { csrPem: '', publicKeyPem: '', subject: '', createdAt: '' });
-
-      // 3. 探测该类型是否已有密钥
-      const stored = await checkStored();
-
-      if (!stored) {
-        message.info(`已切换到：${t.label}（IndexedDB 中暂无该类型密钥）`);
-        return;
-      }
-
-      // 4. 有记录则自动加载
-      const ok = await loadFromDb(true);
-      if (ok) {
-        message.success(`已切换到：${t.label}，并从 IndexedDB 自动加载密钥与 CSR`);
-      } else {
-        message.warning(`已切换到：${t.label}，但自动加载失败，请点击“从 IndexedDB 加载”重试`);
-      }
-    }
-
-    async function generateKeyPairAndStore() {
-      const t = currentType.value;
-      const attrs = subjectFields.map((f) => ({
-        key: f.key,
-        value: (form[f.key] || '').trim(),
-      }));
-
-      const keyPair = await crypto.subtle.generateKey(
-        { name: 'ECDSA', namedCurve: 'P-384' },
-        false,
-        ['sign', 'verify']
-      );
-
-      const spki = new Uint8Array(
-        await crypto.subtle.exportKey('spki', keyPair.publicKey)
-      );
-
-      const createdAt = new Date().toISOString();
-      const subject = attrs
-        .filter((a) => a.value)
-        .map((a) => `/${a.key}=${a.value}`)
-        .join('');
-
-      await dbPut(t.recordKey, {
-        version: 3,
-        type: t.recordKey,
-        isCa: t.isCa,
-        pathLen: t.pathLen,
-        extractable: false,
-        algorithm: 'ECDSA P-384 / SHA-384',
-        subject,
-        subjectAttrs: attrs,
-        createdAt,
-        publicKeySpki: spki,
-        privateKey: keyPair.privateKey,
+      var input = document.createElement('input');
+      input.type = 'text';
+      input.id = 'input-' + f.key;
+      input.placeholder = f.placeholder || '';
+      input.value = state.form[f.key] || '';
+      input.addEventListener('input', function (e) {
+        state.form[f.key] = e.target.value;
+        updateAllOutputs();
       });
 
-      return { keyPair, spki, attrs, subject, createdAt };
+      wrap.appendChild(label);
+      wrap.appendChild(input);
+      el.subjectForm.appendChild(wrap);
+    });
+  }
+
+  function renderTags(container, items, colorClass) {
+    container.innerHTML = '';
+    items.forEach(function (text) {
+      var span = document.createElement('span');
+      span.className = 'tag ' + colorClass + ' mono';
+      span.textContent = text;
+      container.appendChild(span);
+    });
+  }
+
+  function updateAllOutputs() {
+    var t = CERT_TYPE;
+
+    // ① 描述
+    el.typeHint.textContent = t.hint;
+    el.subjectStringText.textContent = subjectString() || '(空)';
+    el.issuerText.innerHTML =
+      escapeHtml(t.issuerLabel) + '（<span class="mono">' + escapeHtml(t.issuerName) + '</span>）';
+
+    el.usageTags.innerHTML =
+      '<span class="tag tag-blue">End-Entity · clientAuth</span>';
+
+    el.extDescText.textContent = t.extDescription;
+
+    // ② 前置条件与产物
+    el.issuerCertText.textContent = t.issuerName + '.crt（' + t.issuerLabel + '）';
+    el.issuerKeyText.textContent = t.issuerName + '.key';
+    renderTags(el.outputsTags, t.outputs, 'tag-blue');
+    renderTags(el.caFilesTags, [t.issuerName + '.crt', t.issuerName + '.key'], 'tag-orange');
+
+    el.prereqNote.innerHTML =
+      '签发 CA 的证书与私钥需位于当前工作目录（或通过绝对路径引用）。' +
+      '<strong>client-space-inter</strong>（Space 2nd-Level CA）与其上级 ' +
+      '<strong>client-space-top</strong>（Space 1st-Level CA）需已在上一阶段生成并放入当前目录；' +
+      '本页只负责生成跟随角色的 Client Leaf 证书。';
+
+    // ③ 生成步骤
+    el.preKeygen.textContent = buildKeyGenCmd();
+    el.preCsr.textContent = buildCsrCmd();
+
+    el.titleExt.textContent = '步骤 3 · 写入扩展文件（' + t.filePrefix + '.ext）';
+    el.preExt.textContent = t.extFile;
+    el.tipExt.textContent = '扩展内容与 bash 脚本保持一致：' + t.extDescription + '。';
+
+    el.titleSign.textContent = '步骤 4 · 由 ' + t.issuerLabel + ' 签发证书';
+    el.preSign.textContent = buildSignCmd();
+    el.tipSign.textContent =
+      '-CAcreateserial 会生成/更新 .srl 序列号文件；有效期 ' + t.validityDays +
+      ' 天（约 ' + (t.validityDays / 365).toFixed(0) + ' 年）。';
+
+    // ④ 一键脚本
+    el.btnDownloadSh.textContent = '下载 ' + t.filePrefix + '.sh';
+    el.preFullScript.textContent = buildFullScript();
+    el.tipFullScript.innerHTML =
+      '下载后在边缘设备执行：<span class="mono">chmod +x gen-' +
+      escapeHtml(t.filePrefix) + '.sh && ./gen-' + escapeHtml(t.filePrefix) + '.sh</span>';
+
+    // ⑤ 验证与检查
+    el.preVerify.textContent = buildVerifyCmd();
+    el.tipVerify.innerHTML =
+      '期望输出：<span class="mono">' + escapeHtml(t.filePrefix) + '.crt: OK</span>';
+
+    el.preChainVerify.textContent = buildChainVerifyCmd();
+
+    el.preInspect.textContent = buildInspectCmd();
+
+    // ⑥ 部署提示
+    el.deployTips.innerHTML =
+      '<p class="tip-paragraph"><strong>文件权限</strong>：私钥应保持 <span class="mono">600</span>，' +
+      '仅 MQTT 客户端进程的运行用户可读；CA 私钥（.key）在完成签发后应移出边缘设备，仅保留 .crt。</p>' +
+      '<p class="tip-paragraph"><strong>MQTT mTLS 配置</strong>：mosquitto_pub / mosquitto_sub 需提供 ' +
+      '<span class="mono">--key ' + escapeHtml(t.filePrefix) + '.key</span>、' +
+      '<span class="mono">--cert ' + escapeHtml(t.filePrefix) + '.crt</span>、' +
+      '<span class="mono">--cafile client-broker-inter.crt</span>（或完整的 CA 链文件）。</p>' +
+      '<p class="tip-paragraph"><strong>证书链</strong>：Client Broker Intermediate CA → Space 1st-Level CA → ' +
+      'Space 2nd-Level CA → Client Leaf（跟随角色），共四级；本页仅生成最末端的 Client Leaf。</p>' +
+      '<p class="tip-paragraph danger-text"><strong>安全提醒</strong>：CA 私钥（client-space-top.key / ' +
+      'client-space-inter.key）具有签发能力，生成下级证书后应尽快离线保管；' +
+      '边缘设备上仅长期保留 Client Leaf 的 .key 与 .crt。</p>';
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  // -------------------------------------------------------------------------
+  // 复制 / 下载 / Toast
+  // -------------------------------------------------------------------------
+  var toastTimer = null;
+  function showToast(text, isError) {
+    el.toast.textContent = text;
+    el.toast.className = 'toast show' + (isError ? ' error' : '');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      el.toast.className = 'toast';
+    }, 2200);
+  }
+
+  function fallbackCopy(text) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.top = '-9999px';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    var ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch (e) {
+      ok = false;
     }
+    document.body.removeChild(ta);
+    return ok;
+  }
 
-    async function onGenerate() {
-      if (!form.C || !form.O || !form.CN) {
-        message.warning('请至少填写 C、O、CN');
-        return;
-      }
-      if (!indexedDbOk.value) {
-        message.error('IndexedDB 不可用，无法安全存储密钥');
-        return;
-      }
-
-      loading.value = true;
-      try {
-        const { keyPair, spki, attrs, subject, createdAt } =
-          await generateKeyPairAndStore();
-
-        const csrPem = await buildCsrPem(attrs, spki, keyPair.privateKey);
-
-        Object.assign(result, {
-          csrPem,
-          publicKeyPem: pemFromDer(spki, 'PUBLIC KEY'),
-          subject,
-          createdAt,
-        });
-
-        hasStored.value = true;
-        const label = currentType.value.label;
-        message.success(`${label} 非导出密钥已生成并存入 IndexedDB，CSR 已生成`);
-      } catch (e) {
-        console.error(e);
-        message.error('生成失败：' + (e && e.message ? e.message : e));
-      } finally {
-        loading.value = false;
-      }
-    }
-
-    async function onLoad() {
-      await loadFromDb(false);
-    }
-
-    async function onClear() {
-      const t = currentType.value;
-      try {
-        await dbDelete(t.recordKey);
-        hasStored.value = false;
-        Object.assign(result, {
-          csrPem: '', publicKeyPem: '',
-          subject: '', createdAt: '',
-        });
-        message.success(`已清除 ${t.label} 的 IndexedDB 密钥`);
-      } catch (e) {
-        console.error(e);
-        message.error('清除失败：' + (e && e.message ? e.message : e));
-      }
-    }
-
-    async function copyText(text) {
-      if (!text) return;
+  async function copyText(text) {
+    if (!text) return;
+    if (navigator.clipboard && window.isSecureContext) {
       try {
         await navigator.clipboard.writeText(text);
-        message.success('已复制到剪贴板');
+        showToast('已复制到剪贴板');
+        return;
       } catch (e) {
-        const ta = document.createElement('textarea');
-        ta.value = text;
-        ta.style.position = 'fixed'; ta.style.opacity = '0';
-        document.body.appendChild(ta); ta.select();
-        try { document.execCommand('copy'); message.success('已复制到剪贴板'); }
-        catch (err) { message.error('复制失败，请手动选择文本'); }
-        document.body.removeChild(ta);
+        // 继续走 fallback
       }
     }
+    if (fallbackCopy(text)) {
+      showToast('已复制到剪贴板');
+    } else {
+      showToast('复制失败，请手动选择文本', true);
+    }
+  }
 
-    function downloadFile(filename, content) {
-      if (!content) return;
-      const blob = new Blob([content], { type: 'application/x-pem-file' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url; a.download = filename;
-      document.body.appendChild(a); a.click();
-      document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+  function downloadFile(filename, content) {
+    if (!content) return;
+    var blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () {
+      URL.revokeObjectURL(url);
+    }, 1000);
+  }
+
+  document.addEventListener('click', function (e) {
+    var copyBtn = e.target.closest('[data-copy-target]');
+    if (copyBtn) {
+      var targetId = copyBtn.getAttribute('data-copy-target');
+      var target = document.getElementById(targetId);
+      if (target) copyText(target.textContent);
+      return;
     }
 
-    onMounted(async () => {
-      cryptoOk.value = !!(window.crypto && window.crypto.subtle);
-      try {
-        await openDB();
-        indexedDbOk.value = true;
-      } catch (e) {
-        indexedDbOk.value = false;
-        console.warn('IndexedDB 不可用', e);
-      }
+    var dlBtn = e.target.closest('[data-download-target]');
+    if (dlBtn) {
+      var dlTargetId = dlBtn.getAttribute('data-download-target');
+      var dlTarget = document.getElementById(dlTargetId);
+      if (!dlTarget) return;
+      var template = dlBtn.getAttribute('data-filename-template') || 'file.txt';
+      var filename = template.replace('{prefix}', CERT_TYPE.filePrefix);
+      downloadFile(filename, dlTarget.textContent);
+    }
+  });
 
-      if (!indexedDbOk.value) return;
+  // -------------------------------------------------------------------------
+  // 初始化
+  // -------------------------------------------------------------------------
+  renderSubjectForm();
+  updateAllOutputs();
 
-      // 首屏：当前类型（默认 client-leaf）已有密钥则直接自动加载
-      const stored = await checkStored();
-      if (!stored) return;
-
-      const ok = await loadFromDb(true);
-      if (ok) {
-        message.success(`已从 IndexedDB 自动加载 ${currentType.value.label} 密钥与 CSR`);
-      } else {
-        message.warning(`检测到 ${currentType.value.label} 已保存的密钥，但自动加载失败，请点击“从 IndexedDB 加载”重试`);
-      }
-    });
-
-    return {
-      subjectFields, form, result, loading, hasStored, cryptoOk, indexedDbOk,
-      hasResult, subjectString,
-      typeOptions, currentTypeKey, currentType, signCommand,
-      dbName: DB_NAME,
-      onTypeChange, onGenerate, onLoad, onClear,
-      copyText, downloadFile,
-    };
-  },
-});
-
-app.use(antd);
-app.mount('#app');
+})();
 </script>
 
 </body>
