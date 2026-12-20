@@ -26,7 +26,7 @@ services:
         reservations:
           memory: 32M
 
-  nginx-inner:
+  websocket-nginx-gate:
     image: nginx:mainline
     container_name: otmc-websocket-nginx-gate
     restart: always
