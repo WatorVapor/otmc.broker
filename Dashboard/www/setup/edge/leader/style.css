@@ -1,0 +1,149 @@
+    html, body { margin: 0; padding: 0; }
+    body {
+      background: #f0f2f5;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      -webkit-text-size-adjust: 100%;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    /* ===== 导航 / 页头（与第一个页面保持一致） ===== */
+    .logo {
+      height: 64px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
+    .page-header {
+      background: #001529;
+      color: #fff;
+      height: 64px;
+      padding: 0 16px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 17px;
+      font-weight: 600;
+      line-height: normal;
+    }
+    .page-header .collapse-btn {
+      color: #fff;
+      font-size: 18px;
+      padding: 0 8px;
+    }
+    .page-header .collapse-btn:hover {
+      color: #fff;
+      background: rgba(255, 255, 255, 0.12);
+    }
+
+    .page-content { max-width: 1120px; margin: 0 auto; padding: 24px; }
+    .section + .section { margin-top: 16px; }
+
+    /* ===== 命令块 ===== */
+    .cmd-block + .cmd-block { margin-top: 20px; }
+    .cmd-head {
+      display: flex; justify-content: space-between; align-items: center;
+      gap: 12px; flex-wrap: wrap; margin-bottom: 8px;
+    }
+    .cmd-title { font-weight: 600; font-size: 14px; }
+    .code {
+      background: #0d1117;
+      color: #c9d1d9;
+      padding: 14px 16px;
+      border-radius: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      font-size: 12.5px;
+      line-height: 1.65;
+      overflow-x: auto;
+      max-width: 100%;
+      margin: 0;
+      white-space: pre;
+      -webkit-overflow-scrolling: touch;
+      tab-size: 2;
+    }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .tip {
+      color: rgba(0, 0, 0, 0.45);
+      font-size: 12px;
+      margin: 8px 0 0;
+      overflow-wrap: anywhere;
+    }
+
+    /* ===== 证书类型分段控件（与第一个页面配色一致） ===== */
+    .cert-type-seg.ant-segmented {
+      padding: 6px !important;
+      background: #eef2f7 !important;
+      border-radius: 12px !important;
+    }
+    .cert-type-seg .ant-segmented-thumb { display: none !important; }
+    .cert-type-seg .ant-segmented-item {
+      border-radius: 8px !important;
+      margin: 0 2px !important;
+      transition: background .2s ease, box-shadow .2s ease, color .2s ease !important;
+    }
+    .cert-type-seg .ant-segmented-item-label {
+      padding: 6px 14px !important;
+      font-weight: 500 !important;
+      line-height: 1.5 !important;
+      transition: color .2s ease !important;
+    }
+    .cert-type-seg .ant-segmented-item:nth-child(1) { --c-main: #cf1322; --c-soft: #fff1f0; --c-edge: #ffccc7; }
+    .cert-type-seg .ant-segmented-item:nth-child(2) { --c-main: #d46b08; --c-soft: #fff7e6; --c-edge: #ffd591; }
+    .cert-type-seg .ant-segmented-item:nth-child(3) { --c-main: #0958d9; --c-soft: #e6f4ff; --c-edge: #91caff; }
+    .cert-type-seg .ant-segmented-item:not(.ant-segmented-item-selected) {
+      background: var(--c-soft) !important;
+      box-shadow: inset 0 0 0 1px var(--c-edge) !important;
+    }
+    .cert-type-seg .ant-segmented-item:not(.ant-segmented-item-selected) .ant-segmented-item-label {
+      color: var(--c-main) !important;
+    }
+    .cert-type-seg .ant-segmented-item:not(.ant-segmented-item-selected):hover {
+      box-shadow: inset 0 0 0 1px var(--c-main) !important;
+    }
+    .cert-type-seg .ant-segmented-item-selected {
+      background: var(--c-main) !important;
+      box-shadow: 0 3px 10px -2px var(--c-main) !important;
+    }
+    .cert-type-seg .ant-segmented-item-selected .ant-segmented-item-label {
+      color: #fff !important;
+      font-weight: 600 !important;
+    }
+
+    .type-hint {
+      margin: 0 0 16px;
+      padding: 10px 12px 10px 14px;
+      font-size: 13px;
+      line-height: 1.65;
+      border-left: 3px solid #d9d9d9;
+      border-radius: 0 8px 8px 0;
+      background: #f6f8fb;
+      color: rgba(0, 0, 0, .65);
+      transition: border-color .2s ease, background .2s ease, color .2s ease;
+    }
+    .type-hint.hint--space-top   { border-left-color: #cf1322; background: #fff8f7; color: #a8071a; }
+    .type-hint.hint--space-inter { border-left-color: #d46b08; background: #fffbf0; color: #ad4e00; }
+    .type-hint.hint--client-leaf { border-left-color: #0958d9; background: #f4f9ff; color: #003eb3; }
+
+    .danger-text { color: #cf1322; }
+
+    @media (max-width: 768px) {
+      .page-header { height: 56px; padding: 0 8px; font-size: 15px; gap: 4px; }
+      .page-header .collapse-btn { font-size: 18px; padding: 0 6px; }
+      .page-content { padding: 12px 12px calc(12px + env(safe-area-inset-bottom)); }
+      .section + .section { margin-top: 12px; }
+      .code { font-size: 12px; padding: 12px; }
+      .ant-btn { min-height: 36px; }
+      .ant-alert { padding: 10px 12px; }
+      .cert-type-seg .ant-segmented-item-label { padding: 6px 8px !important; font-size: 13px !important; }
+    }
+    @media (max-width: 480px) { .page-header { font-size: 14px; } }

@@ -1,0 +1,186 @@
+        html, body, #app { height: 100%; margin: 0; background: #f0f2f5; }
+        body {
+            overflow-x: hidden;
+            -webkit-text-size-adjust: 100%;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        .logo {
+            height: 64px;
+            display: flex; align-items: center; justify-content: center;
+            color: #fff; font-size: 16px; font-weight: 600; letter-spacing: 0.5px;
+            white-space: nowrap; overflow: hidden;
+        }
+
+        .site-header {
+            background: #fff; padding: 0 24px; display: flex; align-items: center;
+            justify-content: space-between; box-shadow: 0 1px 4px rgba(0, 21, 41, 0.08);
+        }
+        .header-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+        .header-title { font-size: 16px; font-weight: 600; white-space: nowrap; }
+        .conn-state { font-size: 12px; white-space: nowrap; display: inline-flex; align-items: center; }
+        .header-right { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
+
+        .stat-card .ant-card-body { padding: 18px 22px; }
+        .stat-label { color: #8c8c8c; font-size: 13px; margin-bottom: 6px; }
+        .stat-value { font-size: 26px; font-weight: 600; color: #1f1f1f; line-height: 1.2; }
+        .chart-box { height: 320px; width: 100%; }
+        .live-dot {
+            display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+            margin-right: 6px; animation: pulse 1.4s infinite; flex: none;
+        }
+        .live-dot.on  { background: #52c41a; }
+        .live-dot.off { background: #bfbfbf; animation: none; }
+        @keyframes pulse {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.35; transform: scale(1.3); }
+        }
+        .ant-layout-content { padding: 24px; }
+        .conn-form .ant-form-item { margin-bottom: 12px; }
+        .msg-log {
+            background: #1e1e1e; color: #d4d4d4; font-family: 'Consolas', monospace;
+            font-size: 12px; line-height: 1.6; padding: 12px; border-radius: 6px;
+            height: 220px; overflow-y: auto;
+            white-space: pre-wrap; word-break: break-all;
+            -webkit-overflow-scrolling: touch;
+        }
+        .msg-log .t { color: #569cd6; }
+        .msg-log .err { color: #f48771; }
+
+        .alert-list { padding: 0; margin: 0; list-style: none; }
+        .alert-item {
+            display: flex; justify-content: space-between; align-items: center;
+            padding: 10px 0; border-bottom: 1px solid #f0f0f0; font-size: 13px;
+        }
+        .alert-item:last-child { border-bottom: none; }
+        .alert-item .meta { font-size: 12px; color: #8c8c8c; }
+
+        .device-cards { display: flex; flex-direction: column; gap: 10px; }
+        .device-card {
+            border: 1px solid #f0f0f0; border-radius: 8px;
+            padding: 10px 12px; background: #fafafa;
+        }
+        .device-card-head {
+            display: flex; justify-content: space-between; align-items: center;
+            margin-bottom: 6px;
+        }
+        .device-id { font-weight: 600; font-size: 14px; }
+        .device-card-body {
+            display: flex; flex-wrap: wrap; gap: 12px;
+            font-size: 13px; color: #595959;
+        }
+        .device-card-foot { margin-top: 6px; font-size: 12px; color: #8c8c8c; }
+        .empty-tip { text-align: center; color: #8c8c8c; font-size: 13px; padding: 18px 0; }
+
+        .layer-block {
+            border: 1px dashed #e0e0e0;
+            border-radius: 8px;
+            padding: 12px 12px 2px;
+            margin-bottom: 14px;
+            background: #fcfcfc;
+        }
+        .layer-title {
+            font-size: 12px; font-weight: 600; color: #1677ff;
+            letter-spacing: 0.3px; margin-bottom: 10px;
+            display: flex; align-items: center; gap: 6px;
+        }
+        .layer-title .badge {
+            background: #e6f4ff; color: #1677ff; border-radius: 4px;
+            font-size: 11px; padding: 1px 6px; font-weight: 500;
+        }
+        .ws-preview {
+            font-size: 12px; color: #595959;
+            background: #f6ffed; border: 1px solid #b7eb8f;
+            border-radius: 6px; padding: 8px 10px; margin-bottom: 12px;
+            word-break: break-all; line-height: 1.7;
+        }
+        .ws-preview code {
+            background: #fff; border: 1px solid #d9d9d9; border-radius: 3px;
+            padding: 0 4px; font-family: 'Consolas', monospace; color: #d4380d;
+            margin-right: 4px;
+        }
+        .ws-preview b { color: #237804; }
+        .ws-preview .muted { color: #8c8c8c; }
+        .ws-preview .err-text { color: #cf1322; }
+
+        .auth-preview {
+            font-size: 12px; color: #595959;
+            background: #f0f5ff; border: 1px solid #adc6ff;
+            border-radius: 6px; padding: 8px 10px; margin-bottom: 12px;
+            word-break: break-all; line-height: 1.7;
+        }
+        .auth-preview code {
+            background: #fff; border: 1px solid #d9d9d9; border-radius: 3px;
+            padding: 0 4px; font-family: 'Consolas', monospace; color: #1d39c4;
+            margin-right: 4px;
+        }
+
+        .cert-status-list { list-style: none; margin: 0; padding: 0; }
+        .cert-status-item {
+            display: flex; align-items: center; gap: 8px;
+            padding: 6px 0; font-size: 13px;
+            border-bottom: 1px dashed #f0f0f0;
+        }
+        .cert-status-item:last-child { border-bottom: none; }
+        .cert-status-item .dot {
+            width: 8px; height: 8px; border-radius: 50%; flex: none;
+        }
+        .cert-status-item .dot.ok  { background: #52c41a; }
+        .cert-status-item .dot.bad { background: #ff4d4f; }
+        .cert-status-item .dot.warn { background: #faad14; }
+        .cert-status-item .label { font-weight: 500; min-width: 110px; }
+        .cert-status-item .subject {
+            flex: 1; color: #595959; font-family: 'Consolas', monospace;
+            font-size: 12px; word-break: break-all;
+        }
+        .store-badge {
+            font-size: 10px !important;
+            line-height: 16px !important;
+            padding: 0 6px !important;
+            margin: 0 !important;
+        }
+
+        .subtopic-preview {
+            font-size: 12px; color: #8c8c8c;
+            margin-top: 6px; word-break: break-all; line-height: 1.6;
+        }
+        .subtopic-preview code {
+            color: #d4380d; background: #fff; border: 1px solid #ffd8bf;
+            border-radius: 3px; padding: 0 4px;
+            font-family: 'Consolas', monospace;
+        }
+
+        @media (max-width: 768px) {
+            .site-header { height: 56px; padding: 0 8px; line-height: normal; }
+            .header-left { gap: 6px; }
+            .header-title { font-size: 15px; }
+            .conn-state { font-size: 11px; }
+            .header-right { gap: 8px; }
+            .ant-layout-content { padding: 12px 12px calc(12px + env(safe-area-inset-bottom)); }
+            .ant-card-head { padding: 0 12px; min-height: 44px; }
+            .ant-card-head-title { font-size: 14px; padding: 10px 0; }
+            .ant-card-body { padding: 14px 12px; }
+            .stat-card .ant-card-body { padding: 12px 14px; }
+            .stat-label { font-size: 12px; margin-bottom: 2px; }
+            .stat-value { font-size: 20px; }
+            .chart-box { height: 220px; }
+            .msg-log { height: 160px; font-size: 11px; padding: 10px; }
+            .alert-item { flex-direction: column; align-items: flex-start; gap: 4px; }
+            .alert-item .meta { font-size: 11px; }
+            .ant-form-item .ant-input,
+            .ant-form-item .ant-input-affix-wrapper,
+            .ant-form-item textarea.ant-input,
+            .ant-form-item .ant-select-selector { font-size: 16px; }
+            .ant-btn { min-height: 32px; }
+            .ant-btn-sm { min-height: 30px; padding: 0 10px; }
+            .layer-block { padding: 10px 10px 0; }
+            .ws-preview { font-size: 11px; }
+            .auth-preview { font-size: 11px; }
+            .cert-status-item .label { min-width: 80px; font-size: 12px; }
+            .cert-status-item .subject { font-size: 11px; }
+        }
+
+        @media (max-width: 480px) {
+            .header-title { display: none; }
+            .chart-box { height: 200px; }
+        }

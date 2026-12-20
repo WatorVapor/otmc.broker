@@ -1,0 +1,130 @@
+    html, body { margin: 0; padding: 0; }
+    body {
+      background: #f0f2f5;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      -webkit-text-size-adjust: 100%;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    /* ===== 以下基础样式与 PC 原版完全一致 ===== */
+
+    /* 侧边栏 Logo */
+    .logo {
+      height: 64px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
+    /* 顶部栏 */
+    .page-header {
+      background: #001529;
+      color: #fff;
+      height: 64px;
+      padding: 0 16px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 17px;
+      font-weight: 600;
+    }
+    .page-header .collapse-btn {
+      color: #fff;
+      font-size: 18px;
+      padding: 0 8px;
+    }
+    .page-header .collapse-btn:hover {
+      color: #fff;
+      background: rgba(255, 255, 255, 0.12);
+    }
+
+    /* 内容区 */
+    .page-content { max-width: 1120px; margin: 0 auto; padding: 24px; }
+
+    .role-card {
+      height: 100%; display: flex; flex-direction: column;
+      background: #fff; border-radius: 8px; border: 1px solid #f0f0f0;
+      padding: 24px; box-shadow: 0 1px 2px 0 rgba(0,0,0,0.03);
+    }
+    .role-title { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600; }
+    .role-icon { font-size: 18px; line-height: 1; }
+    .role-list {
+      margin: 8px 0 0; padding-left: 20px;
+      color: rgba(0, 0, 0, 0.65); line-height: 1.8;
+    }
+    .role-list li { margin-bottom: 4px; }
+    .role-block-title {
+      display: block; margin-top: 16px;
+      font-weight: 600; color: rgba(0, 0, 0, 0.88);
+    }
+    .role-foot { margin-top: auto; padding-top: 20px; }
+    .role-path {
+      display: block; margin-top: 8px; text-align: center;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px; color: rgba(0, 0, 0, 0.45);
+    }
+
+    .row-flex { display: flex; gap: 24px; flex-wrap: wrap; margin-bottom: 24px; }
+    .row-flex:last-child { margin-bottom: 0; }
+    .col-flex { flex: 1; min-width: 300px; }
+    .group-label {
+      font-size: 14px; font-weight: 600; color: rgba(0, 0, 0, 0.65);
+      margin: 0 0 12px; padding-left: 4px;
+      border-left: 3px solid #1677ff;
+    }
+
+    /* ===== 移动端（≤768px）才应用的覆盖样式 ===== */
+    @media (max-width: 768px) {
+      .page-header {
+        height: 56px;
+        padding: 0 8px;
+        font-size: 15px;
+        gap: 4px;
+        line-height: normal;
+      }
+      .page-header .collapse-btn {
+        font-size: 18px;
+        padding: 0 6px;
+      }
+
+      .page-content {
+        padding: 12px 12px calc(12px + env(safe-area-inset-bottom));
+      }
+
+      /* 角色卡片纵向堆叠，去掉 300px 最小宽度以免横向溢出 */
+      .row-flex {
+        gap: 12px;
+        margin-bottom: 12px;
+      }
+      .col-flex {
+        flex: 1 1 100%;
+        min-width: 0;
+      }
+
+      .role-card {
+        height: auto;
+        padding: 16px;
+      }
+      .role-title { font-size: 15px; }
+      .role-list { font-size: 13px; padding-left: 18px; line-height: 1.7; }
+      .role-block-title { margin-top: 12px; font-size: 13px; }
+      .group-label { font-size: 13px; margin-bottom: 8px; }
+
+      .role-foot { padding-top: 14px; }
+      .role-path { font-size: 11px; word-break: break-all; line-height: 1.4; }
+
+      /* 触摸目标更大 */
+      .ant-btn { min-height: 36px; }
+      .ant-alert { padding: 10px 12px; }
+    }
+
+    @media (max-width: 480px) {
+      .page-header { font-size: 14px; }
+      .role-card { padding: 14px; }
+    }
