@@ -7,6 +7,21 @@ const message = (antd && antd.message) || {
   info: (m) => console.info('[info]', m),
 };
 
+// MQTT ACL 规则模板：与线上 client-space-top.ext 保持一致。
+// 占位符 {{top}}/{{intermediate}}/{{leaf}} 由 Broker 按证书链的 pubKeyHash 填充。
+const MQTT_ACL_OID = '1.3.6.1.4.1.99999.1.1';
+const DEFAULT_MQTT_ACL_RULE = {
+  version: 1,
+  type: 'ceiling',
+  namespace: '{{top}}',
+  pub: ['{{top}}/{{intermediate}}/{{leaf}}/#'],
+  sub: ['{{top}}/#'],
+};
+const DEFAULT_MQTT_ACL_TEXT = JSON.stringify(DEFAULT_MQTT_ACL_RULE, null, 2);
+
+const shellQuote = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
+const joinCmdArgs = (parts) => parts.join(' \\\n  ');
+
 const CERT_TYPES = {
   'space-top': {
     label: '空间1级证书 Space 1st-Level CA',
@@ -21,14 +36,14 @@ const CERT_TYPES = {
     remote: true,
     caName: 'client-broker-inter',
     caLabel: 'Client Broker Intermediate CA',
-    extDescription: 'basicConstraints=critical,CA:TRUE,pathlen:2、keyUsage=critical,keyCertSign,cRLSign',
-    extFile: [
-      '[ v3_req ]',
+    extDescription: 'basicConstraints=critical,CA:TRUE,pathlen:2、keyUsage=critical,keyCertSign,cRLSign、1.3.6.1.4.1.99999.1.1（MQTT ACL）',
+    hasAcl: true,
+    extLines: [
       'authorityKeyIdentifier = keyid,issuer',
       'basicConstraints = critical, CA:TRUE, pathlen:2',
       'keyUsage = critical, keyCertSign, cRLSign',
       'subjectKeyIdentifier = hash',
-    ].join('\n'),
+    ],
     chainFiles: ['client-space-top.crt', 'client-broker-inter.crt'],
   },
   'space-inter': {
@@ -45,13 +60,13 @@ const CERT_TYPES = {
     caName: 'client-space-top',
     caLabel: 'Space 1st-Level CA',
     extDescription: 'basicConstraints=critical,CA:TRUE,pathlen:0、keyUsage=critical,keyCertSign,cRLSign',
-    extFile: [
-      '[ v3_req ]',
+    hasAcl: false,
+    extLines: [
       'authorityKeyIdentifier = keyid,issuer',
       'basicConstraints = critical, CA:TRUE, pathlen:0',
       'keyUsage = critical, keyCertSign, cRLSign',
       'subjectKeyIdentifier = hash',
-    ].join('\n'),
+    ],
     chainFiles: [
       'client-space-inter.crt',
       'client-space-top.crt',
@@ -71,15 +86,15 @@ const CERT_TYPES = {
     remote: false,
     caName: 'client-space-inter',
     caLabel: 'Space 2nd-Level CA',
-    extDescription: 'basicConstraints=CA:FALSE、keyUsage=critical,digitalSignature、extendedKeyUsage=clientAuth',
-    extFile: [
-      '[ v3_req ]',
+    extDescription: 'basicConstraints=CA:FALSE、keyUsage=critical,digitalSignature、extendedKeyUsage=clientAuth · -addext 命令行直写',
+    useAddext: true,
+    hasAcl: false,
+    // 仅放可写入 CSR 的扩展：SKID/AKID 由 openssl x509 -req 在签发时自动生成。
+    extLines: [
       'basicConstraints = CA:FALSE',
       'keyUsage = critical, digitalSignature',
       'extendedKeyUsage = clientAuth',
-      'subjectKeyIdentifier = hash',
-      'authorityKeyIdentifier = keyid,issuer',
-    ].join('\n'),
+    ],
     chainFiles: [
       'client-space-leaf.crt',
       'client-space-inter.crt',
@@ -152,11 +167,51 @@ const app = createApp({
         .join('')
     );
 
+    /* ===== MQTT ACL 规则编辑 ===== */
+    const aclText = ref(DEFAULT_MQTT_ACL_TEXT);
+    const aclError = ref('');
+    const aclJson = ref(JSON.stringify(DEFAULT_MQTT_ACL_RULE));
+
+    watch(aclText, (val) => {
+      const trimmed = (val || '').trim();
+      if (!trimmed) {
+        aclError.value = 'MQTT ACL 不能为空';
+        return;
+      }
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('顶层必须是 JSON 对象');
+        }
+        aclError.value = '';
+        aclJson.value = JSON.stringify(parsed);
+      } catch (e) {
+        aclError.value = `MQTT ACL JSON 解析失败：${e.message}（命令继续使用上一次有效规则）`;
+      }
+    });
+
+    const resetAcl = () => {
+      aclText.value = DEFAULT_MQTT_ACL_TEXT;
+    };
+
+    const aclExtLine = computed(() =>
+      `${MQTT_ACL_OID} = ASN1:UTF8String:${aclJson.value}`
+    );
+
+    const extFileText = computed(() => {
+      const lines = ['[ v3_req ]', ...currentType.value.extLines];
+      if (currentType.value.hasAcl) {
+        lines.push('# MQTT ACL 规则模板（占位符由 Broker 填充）');
+        lines.push(aclExtLine.value);
+      }
+      return lines.join('\n');
+    });
+
     /* ===== 产物 / 依赖 ===== */
     const outputs = computed(() => {
       const t = currentType.value;
       const list = [`${t.filePrefix}.key`, `${t.filePrefix}.csr`];
-      if (!t.remote) list.push(`${t.filePrefix}.ext`);
+      if (!t.remote && !t.useAddext) list.push(`${t.filePrefix}.ext`);
       list.push(`${t.filePrefix}.crt`, `${t.filePrefix}-chain.pem`);
       return list;
     });
@@ -170,8 +225,12 @@ const app = createApp({
     const prereqNote = computed(() => {
       const t = currentType.value;
       if (t.remote) {
+        const aclNote = t.hasAcl
+          ? `服务端签发扩展（client-space-top.ext）需包含 MQTT ACL 规则 ${MQTT_ACL_OID}。`
+          : '';
         return `Space 1st-Level CA 由 OTMC 总服务器的 client-broker-inter 私钥签发：` +
           `边缘设备只需生成私钥与 CSR，再把 CSR 提交到签发接口。` +
+          aclNote +
           `签发完成后把返回的证书保存为 ${t.filePrefix}.crt，并与 ${t.caName}.crt 合并成证书链。`;
       }
       return `请先把上级 CA（${t.caName}）的证书与私钥放到同一工作目录。` +
@@ -191,40 +250,55 @@ const app = createApp({
     const csrCmd = computed(() => {
       const t = currentType.value;
       const subj = subjectString.value || '/CN=otmc-client';
-      return [
-        'openssl req -new \\',
-        `  -key ${t.filePrefix}.key \\`,
-        '  -sha384 \\',
-        `  -subj "${subj}" \\`,
-        `  -out ${t.filePrefix}.csr`,
-      ].join('\n');
+      const parts = [
+        'openssl req -new',
+        `-key ${t.filePrefix}.key`,
+        '-sha384',
+        `-subj "${subj}"`,
+      ];
+      if (t.useAddext) {
+        const extLines = t.hasAcl ? [...t.extLines, aclExtLine.value] : [...t.extLines];
+        extLines.forEach((ext) => {
+          parts.push(`-addext ${shellQuote(ext)}`);
+        });
+      }
+      parts.push(`-out ${t.filePrefix}.csr`);
+      return joinCmdArgs(parts);
     });
 
     const extWriteCmd = computed(() => {
       const t = currentType.value;
-      return `cat > ${t.filePrefix}.ext <<'EOF'\n${t.extFile}\nEOF`;
+      return `cat > ${t.filePrefix}.ext <<'EOF'\n${extFileText.value}\nEOF`;
     });
 
     const signCmd = computed(() => {
       const t = currentType.value;
-      return [
-        'openssl x509 -req \\',
-        `  -in ${t.filePrefix}.csr \\`,
-        `  -CA ${t.caName}.crt \\`,
-        `  -CAkey ${t.caName}.key \\`,
-        '  -CAcreateserial \\',
-        '  -sha384 \\',
-        '  -days 36500 \\',
-        `  -out ${t.filePrefix}.crt \\`,
-        `  -extfile ${t.filePrefix}.ext \\`,
-        '  -extensions v3_req',
-      ].join('\n');
+      const parts = [
+        'openssl x509 -req',
+        `-in ${t.filePrefix}.csr`,
+        `-CA ${t.caName}.crt`,
+        `-CAkey ${t.caName}.key`,
+        '-CAcreateserial',
+        '-sha384',
+        '-days 36500',
+      ];
+      if (t.useAddext) parts.push('-copy_extensions copy');
+      parts.push(`-out ${t.filePrefix}.crt`);
+      if (!t.useAddext) {
+        parts.push(`-extfile ${t.filePrefix}.ext`, '-extensions v3_req');
+      }
+      return joinCmdArgs(parts);
     });
 
     const remoteSignCmd = computed(() => {
       const t = currentType.value;
-      return [
+      const lines = [
         '# Space 1st-Level CA 由 OTMC 总服务器（client-broker-inter）签发：',
+      ];
+      if (t.hasAcl) {
+        lines.push(`# 服务端 client-space-top.ext 需包含 MQTT ACL 扩展 ${MQTT_ACL_OID}`);
+      }
+      lines.push(
         '# 把上一步生成的 CSR 内容提交到签发接口，响应中的 certificate 字段写入 .crt',
         '',
         'curl -sS -X POST \\',
@@ -235,7 +309,8 @@ const app = createApp({
         `    ${t.filePrefix}.csr)" \\`,
         `  ${OTMC_SIGN_ENDPOINT} \\`,
         `  | jq -r '.certificate' > ${t.filePrefix}.crt`,
-      ].join('\n');
+      );
+      return lines.join('\n');
     });
 
     const chainCmd = computed(() => {
@@ -259,6 +334,9 @@ const app = createApp({
       lines.push('');
       lines.push(`openssl x509 -in ${leaf} -noout -subject -issuer -serial -dates`);
       lines.push(`openssl x509 -in ${leaf} -noout -text`);
+      if (t.hasAcl) {
+        lines.push(`openssl x509 -in ${leaf} -noout -text | grep -A1 '${MQTT_ACL_OID}'`);
+      }
       return lines.join('\n');
     });
 
@@ -277,11 +355,15 @@ const app = createApp({
 
       list.push({
         key: 'csr',
-        title: '生成 CSR（PKCS#10 · SHA-384）',
+        title: t.useAddext ? '生成 CSR（PKCS#10 · -addext 直写扩展）' : '生成 CSR（PKCS#10 · SHA-384）',
         tag: `${t.filePrefix}.csr`,
         tagColor: 'blue',
         cmd: csrCmd.value,
-        tip: 'Subject 会随上方表单实时变化；CSR 只包含公钥与 Subject，不包含证书扩展。',
+        tip: t.useAddext
+          ? (t.hasAcl
+              ? `证书扩展（含 MQTT ACL ${MQTT_ACL_OID}）通过 -addext 直接写在命令行，无需 ${t.filePrefix}.ext 文件；Subject 与 ACL 会随上方表单实时变化。`
+              : `证书扩展通过 -addext 直接写在命令行，无需 ${t.filePrefix}.ext 文件；Subject 会随上方表单实时变化。`)
+          : 'Subject 会随上方表单实时变化；CSR 只包含公钥与 Subject，不包含证书扩展。',
       });
 
       if (t.remote) {
@@ -294,14 +376,18 @@ const app = createApp({
           tip: '接口需要有效的 OTMC Token；返回的 certificate 字段即由 client-broker-inter 签发的 1 级 CA 证书。',
         });
       } else {
-        list.push({
-          key: 'ext',
-          title: '写入证书扩展配置文件',
-          tag: `${t.filePrefix}.ext`,
-          tagColor: 'purple',
-          cmd: extWriteCmd.value,
-          tip: `扩展内容：${t.extDescription}`,
-        });
+        if (!t.useAddext) {
+          list.push({
+            key: 'ext',
+            title: '写入证书扩展配置文件',
+            tag: `${t.filePrefix}.ext`,
+            tagColor: 'purple',
+            cmd: extWriteCmd.value,
+            tip: t.hasAcl
+            ? `扩展内容：${t.extDescription}；MQTT ACL 规则：${aclExtLine.value}`
+            : `扩展内容：${t.extDescription}`, 
+          });
+        }
 
         list.push({
           key: 'sign',
@@ -309,7 +395,12 @@ const app = createApp({
           tag: t.caName,
           tagColor: 'red',
           cmd: signCmd.value,
-          tip: '签发前请确认当前目录存在 ' + `${t.caName}.crt` + ' 与 ' + `${t.caName}.key` + '。',
+          tip: (t.useAddext
+            ? (t.hasAcl
+                ? `使用 -copy_extensions copy 将 CSR 中的 -addext 扩展复制到证书（含 MQTT ACL ${MQTT_ACL_OID}）。`
+                : `使用 -copy_extensions copy 将 CSR 中的 -addext 扩展复制到证书。`)
+            : `扩展来自 ${t.filePrefix}.ext 的 [ v3_req ] 段。`
+          ) + ' 签发前请确认当前目录存在 ' + `${t.caName}.crt` + ' 与 ' + `${t.caName}.key` + '。',
         });
       }
 
@@ -328,7 +419,9 @@ const app = createApp({
         tag: '自检',
         tagColor: 'green',
         cmd: verifyCmd.value,
-        tip: '重点检查 Basic Constraints、Key Usage、Extended Key Usage 以及 AKID 与上级 SKID 是否一致。',
+        tip: t.hasAcl
+          ? `重点检查 Basic Constraints、Key Usage、Extended Key Usage、AKID 与上级 SKID，以及 MQTT ACL 扩展 ${MQTT_ACL_OID} 是否存在。`
+          : '重点检查 Basic Constraints、Key Usage、Extended Key Usage、AKID 与上级 SKID 是否正确。',
       });
 
       return list;
@@ -343,6 +436,9 @@ const app = createApp({
       out.push(`# 领头角色 OTMC Client · ${t.label}`);
       out.push(`# Subject: ${subjectString.value || '(空)'}`);
       out.push(`# 签发 CA: ${t.caName}${t.remote ? '（OTMC 总服务器）' : ''}`);
+      if (t.hasAcl) {
+        out.push(`# MQTT ACL 扩展: ${aclExtLine.value}`);
+      }
       out.push('');
       steps.value.forEach((s, i) => {
         out.push(`# ===== 步骤 ${i + 1} · ${s.title} =====`);
@@ -394,6 +490,7 @@ const app = createApp({
       /* 表单 */
       subjectFields, form, subjectString,
       typeOptions, currentTypeKey, currentType,
+      aclText, aclError, aclExtLine, resetAcl,
       /* 内容 */
       outputs, depends, prereqNote, steps, fullScript,
       /* 工具 */

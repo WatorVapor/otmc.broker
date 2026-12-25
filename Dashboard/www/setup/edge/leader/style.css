@@ -136,6 +136,17 @@
 
     .danger-text { color: #cf1322; }
 
+    /* ===== MQTT ACL 编辑框 ===== */
+    .acl-editor.ant-input {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12.5px;
+      line-height: 1.6;
+    }
+    .acl-status {
+      color: #389e0d;
+      font-size: 12px;
+    }
+
     @media (max-width: 768px) {
       .page-header { height: 56px; padding: 0 8px; font-size: 15px; gap: 4px; }
       .page-header .collapse-btn { font-size: 18px; padding: 0 6px; }
