@@ -7,6 +7,9 @@ const message = (antd && antd.message) || {
   info: (m) => console.info('[info]', m),
 };
 
+const shellQuote = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
+const joinCmdArgs = (parts) => parts.join(' \\\n  ');
+
 const CERT_TYPE = {
   label: 'Client Leaf（跟随角色）',
   filePrefix: 'client-follower-leaf',
@@ -19,20 +22,18 @@ const CERT_TYPE = {
     CN: 'OTMC-Client_Follower_Leaf_4_Space_3rd_level_Cert',
   },
   hint: '由 Space 2nd-Level CA（client-space-inter）签发，用于 MQTT mTLS 客户端身份。边缘设备长期使用的就是这一层。',
-  extDescription: 'basicConstraints=CA:FALSE、keyUsage=critical,digitalSignature、extendedKeyUsage=clientAuth',
-  extFile: [
-    '[ v3_req ]',
+  extDescription: 'basicConstraints=CA:FALSE、keyUsage=critical,digitalSignature、extendedKeyUsage=clientAuth · -addext 命令行直写',
+  // 仅放可写入 CSR 的扩展：SKID/AKID 由 openssl x509 -req 在签发时自动生成
+  // （req -addext 中 authorityKeyIdentifier = keyid,issuer 会因无 issuer 证书而报错）。
+  extLines: [
     'basicConstraints = CA:FALSE',
     'keyUsage = critical, digitalSignature',
     'extendedKeyUsage = clientAuth',
-    'subjectKeyIdentifier = hash',
-    'authorityKeyIdentifier = keyid,issuer',
-  ].join('\n'),
+  ],
   validityDays: 36500,
   outputs: [
     'client-follower-leaf.key',
     'client-follower-leaf.csr',
-    'client-follower-leaf.ext',
     'client-follower-leaf.crt',
     'client-follower-leaf-chain.pem',
   ],
@@ -104,6 +105,7 @@ const app = createApp({
 
     const prereqNote = computed(() => {
       return `请先把上级 CA（${certType.issuerName}，${certType.issuerLabel}）的证书与私钥放到同一工作目录。` +
+        `证书扩展通过 -addext 直接写在 CSR 生成命令中，签发时用 -copy_extensions copy 复制到证书，无需 ${certType.filePrefix}.ext 文件。` +
         `签发命令会读取 ${certType.issuerName}.crt / ${certType.issuerName}.key，并把签发结果写入 ${certType.filePrefix}.crt。` +
         `更上级的 client-space-top.crt 与 client-broker-inter.crt 用于合并证书链和完整链验证。`;
     });
@@ -121,32 +123,31 @@ const app = createApp({
 
     const csrCmd = computed(() => {
       const subj = subjectString.value || '/CN=otmc-follower-client';
-      return [
-        'openssl req -new \\',
-        `  -key ${certType.filePrefix}.key \\`,
-        '  -sha384 \\',
-        `  -subj "${subj}" \\`,
-        `  -out ${certType.filePrefix}.csr`,
-      ].join('\n');
-    });
-
-    const extWriteCmd = computed(() => {
-      return `cat > ${certType.filePrefix}.ext <<'EOF'\n${certType.extFile}\nEOF`;
+      const parts = [
+        'openssl req -new',
+        `-key ${certType.filePrefix}.key`,
+        '-sha384',
+        `-subj "${subj}"`,
+      ];
+      certType.extLines.forEach((ext) => {
+        parts.push(`-addext ${shellQuote(ext)}`);
+      });
+      parts.push(`-out ${certType.filePrefix}.csr`);
+      return joinCmdArgs(parts);
     });
 
     const signCmd = computed(() => {
-      return [
-        'openssl x509 -req \\',
-        `  -in ${certType.filePrefix}.csr \\`,
-        `  -CA ${certType.issuerName}.crt \\`,
-        `  -CAkey ${certType.issuerName}.key \\`,
-        '  -CAcreateserial \\',
-        '  -sha384 \\',
-        `  -days ${certType.validityDays} \\`,
-        `  -out ${certType.filePrefix}.crt \\`,
-        `  -extfile ${certType.filePrefix}.ext \\`,
-        '  -extensions v3_req',
-      ].join('\n');
+      return joinCmdArgs([
+        'openssl x509 -req',
+        `-in ${certType.filePrefix}.csr`,
+        `-CA ${certType.issuerName}.crt`,
+        `-CAkey ${certType.issuerName}.key`,
+        '-CAcreateserial',
+        '-sha384',
+        `-days ${certType.validityDays}`,
+        '-copy_extensions copy',
+        `-out ${certType.filePrefix}.crt`,
+      ]);
     });
 
     const chainCmd = computed(() => {
@@ -185,21 +186,11 @@ const app = createApp({
 
       list.push({
         key: 'csr',
-        title: '生成 CSR（PKCS#10 · SHA-384）',
+        title: '生成 CSR（PKCS#10 · -addext 直写扩展）',
         tag: `${certType.filePrefix}.csr`,
         tagColor: 'blue',
         cmd: csrCmd.value,
-        tip: 'Subject 会随上方表单实时变化；CSR 只包含公钥与 Subject，不包含证书扩展。',
-      });
-
-      list.push({
-        key: 'ext',
-        title: '写入证书扩展配置文件',
-        tag: `${certType.filePrefix}.ext`,
-        tagColor: 'purple',
-        cmd: extWriteCmd.value,
-        download: `${certType.filePrefix}.ext`,
-        tip: `扩展内容：${certType.extDescription}`,
+        tip: `证书扩展通过 -addext 直接写在命令行，无需 ${certType.filePrefix}.ext 文件；Subject 会随上方表单实时变化。`,
       });
 
       list.push({
@@ -208,7 +199,8 @@ const app = createApp({
         tag: certType.issuerName,
         tagColor: 'red',
         cmd: signCmd.value,
-        tip: `签发前请确认当前目录存在 ${certType.issuerName}.crt 与 ${certType.issuerName}.key。`,
+        tip: `使用 -copy_extensions copy 将 CSR 中的 -addext 扩展复制到证书；SKID/AKID 由 openssl x509 -req 自动添加。` +
+          ` 签发前请确认当前目录存在 ${certType.issuerName}.crt 与 ${certType.issuerName}.key。`,
       });
 
       list.push({
