@@ -61,10 +61,12 @@ const CERT_TYPES = {
     remote: false,
     caName: 'client-space-top',
     caLabel: 'Space 1st-Level CA',
-    extDescription: 'basicConstraints=critical,CA:TRUE,pathlen:0、keyUsage=critical,keyCertSign,cRLSign',
+    extDescription: 'basicConstraints=critical,CA:TRUE,pathlen:0、keyUsage=critical,keyCertSign,cRLSign、subjectKeyIdentifier=hash · -addext 命令行直写',
+    useAddext: true,
     hasAcl: false,
+    // 仅放可写入 CSR 的扩展；AKID 由 openssl x509 -req 签发时自动生成
+    // （req -addext 中 authorityKeyIdentifier = keyid,issuer 会因无 issuer 证书而报错）。
     extLines: [
-      'authorityKeyIdentifier = keyid,issuer',
       'basicConstraints = critical, CA:TRUE, pathlen:0',
       'keyUsage = critical, keyCertSign, cRLSign',
       'subjectKeyIdentifier = hash',
