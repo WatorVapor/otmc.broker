@@ -36,10 +36,12 @@ const CERT_TYPES = {
     remote: true,
     caName: 'client-broker-inter',
     caLabel: 'Client Broker Intermediate CA',
-    extDescription: 'basicConstraints=critical,CA:TRUE,pathlen:2、keyUsage=critical,keyCertSign,cRLSign、1.3.6.1.4.1.99999.1.1（MQTT ACL）',
+    extDescription: 'basicConstraints=critical,CA:TRUE,pathlen:2、keyUsage=critical,keyCertSign,cRLSign、subjectKeyIdentifier=hash、1.3.6.1.4.1.99999.1.1（MQTT ACL）· -addext 命令行直写',
+    useAddext: true,
     hasAcl: true,
+    // 仅放可写入 CSR 的扩展；AKID 由 openssl x509 -req 签发时自动生成
+    // （req -addext 中 authorityKeyIdentifier = keyid,issuer 会因无 issuer 证书而报错）。
     extLines: [
-      'authorityKeyIdentifier = keyid,issuer',
       'basicConstraints = critical, CA:TRUE, pathlen:2',
       'keyUsage = critical, keyCertSign, cRLSign',
       'subjectKeyIdentifier = hash',
@@ -226,7 +228,7 @@ const app = createApp({
       const t = currentType.value;
       if (t.remote) {
         const aclNote = t.hasAcl
-          ? `服务端签发扩展（client-space-top.ext）需包含 MQTT ACL 规则 ${MQTT_ACL_OID}。`
+          ? `证书扩展（含 MQTT ACL 规则 ${MQTT_ACL_OID}）通过 -addext 写入 CSR，服务端签发时用 -copy_extensions copy 复制，无需 ${t.filePrefix}.ext 文件。`
           : '';
         return `Space 1st-Level CA 由 OTMC 总服务器的 client-broker-inter 私钥签发：` +
           `边缘设备只需生成私钥与 CSR，再把 CSR 提交到签发接口。` +
@@ -296,7 +298,7 @@ const app = createApp({
         '# Space 1st-Level CA 由 OTMC 总服务器（client-broker-inter）签发：',
       ];
       if (t.hasAcl) {
-        lines.push(`# 服务端 client-space-top.ext 需包含 MQTT ACL 扩展 ${MQTT_ACL_OID}`);
+        lines.push(`# 服务端签发需使用 -copy_extensions copy 从 CSR 复制 -addext 扩展（含 MQTT ACL ${MQTT_ACL_OID}），无需 ${t.filePrefix}.ext`);
       }
       lines.push(
         '# 把上一步生成的 CSR 内容提交到签发接口，响应中的 certificate 字段写入 .crt',

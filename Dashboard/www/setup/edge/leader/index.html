@@ -187,7 +187,7 @@
               type="warning"
               show-icon
               style="margin-bottom: 16px"
-              message="该类型由 OTMC 总服务器（client-broker-inter）签发：本地只生成私钥与 CSR，签发动作走 HTTPS 接口。"
+              message="该类型由 OTMC 总服务器（client-broker-inter）签发：本地生成私钥与带 -addext 扩展的 CSR，签发动作走 HTTPS 接口。"
             ></a-alert>
 
             <div class="cmd-block" v-for="(s, i) in steps" :key="s.key">
