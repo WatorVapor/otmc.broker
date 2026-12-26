@@ -40,12 +40,16 @@ class ClientTopic {
   }
 
   removeClient(clientId) {
+    const removedTopics = [];
     for(const [topic, clients] of subscriptions.entries()) {
-      clients.delete(clientId);
+      if (clients.delete(clientId)) {
+        removedTopics.push(topic);
+      }
       if(clients.size === 0) {
         subscriptions.delete(topic);
       }
     }
+    return removedTopics;
   }
 
   mathPatternSubscriptions(topic) {

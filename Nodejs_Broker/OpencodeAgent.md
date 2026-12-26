@@ -7,3 +7,9 @@ opencode run ClientSession.delete 解引用 internal.acl，AUTH 失败或异常�
 ```bash
 opencode run Nodejs_Broker代码里面，UNSUBSCRIBE 不处理的问题，给补全
 ```
+
+```bash
+opencode run Nodejs_Broker代码里面，跨 Broker 同步订阅关系和消息，实现完整的分布式 MQTT 发布订阅。通过redis pub/sub实现跨 Broker 同步订阅关系和消息。补全这块实现代码
+```
+
+

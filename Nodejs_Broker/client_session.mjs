@@ -4,6 +4,7 @@ import { ClientCertificate } from './client_certificate_.mjs';
 import { ClientCollector } from './client_collect.mjs';
 import { ClientAcl } from './client_acl.mjs';
 import { ClientTopic } from './client_topics.mjs';
+import { brokerPubSub } from './broker_pubsub.mjs';
 
 const MQTT_5_OPTION = {
   protocolVersion: 5
@@ -70,9 +71,12 @@ class ClientSession {
       this.internal.collect.removeClient(clientId);
       this.internal.collect.removeChallenge(clientId);
       this.internal.acl.removeAcl(clientId);
-      this.internal.topics.removeClient(clientId);
+      const removedTopics = this.internal.topics.removeClient(clientId);
+      if (removedTopics && removedTopics.length > 0) {
+        brokerPubSub.publishDisconnect(clientId);
+      }
     } catch (error) {
-      console.error(`删除客户端 ${clientId} 时出错:`, error); 
+      console.error(`删除客户端 ${clientId} 时出错:`, error);
     }
   }
 }
@@ -233,6 +237,7 @@ class ClientSessionInternal {
           grantedQos = sub.qos || 0;
           console.log(`[Subscribe] ${socket.clientId} 订阅了: ${sub.topic}`);
           this.topics.addSubscription(sub.topic,socket.clientId);
+          brokerPubSub.publishSubscribe(socket.clientId, sub.topic, grantedQos);
           break;
         }
       }
@@ -271,6 +276,7 @@ class ClientSessionInternal {
       if (removed) {
         granted.push(MQTT_5_REASON_CODE_SUCCESS);
         console.log(`[Unsubscribe] ${socket.clientId} 取消订阅了: ${topic}`);
+        brokerPubSub.publishUnsubscribe(socket.clientId, topic);
       } else {
         granted.push(MQTT_5_REASON_CODE_NO_SUBSCRIPTION_EXISTED);
         console.log(`[Unsubscribe] ${socket.clientId} 未订阅: ${topic}`);
@@ -311,6 +317,13 @@ class ClientSessionInternal {
     if (ok) {
       console.log(`[Publish] ${socket.clientId} 发布到: ${topic}`);
       this.forwardMessage(topic, payload);
+      brokerPubSub.publishMessage({
+        topic,
+        payload,
+        qos,
+        retain: packet.retain,
+        dup: packet.dup
+      });
 
       if (qos === 1) {
         this.sendPuback(socket, { messageId, reasonCode: MQTT_5_REASON_CODE_SUCCESS });

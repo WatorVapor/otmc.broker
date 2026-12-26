@@ -1,6 +1,11 @@
 import { createCluster } from 'redis';
 import { config } from './config.mjs';
 import { ClientCollector } from './client_collect.mjs';
+import {
+  brokerPubSub,
+  BROKER_SUBSCRIPTION_CHANNEL,
+  BROKER_MESSAGE_CHANNEL
+} from './broker_pubsub.mjs';
 import fs from 'fs';
 import { createHash, X509Certificate } from 'crypto';
 
@@ -39,8 +44,25 @@ class RedisConfig {
     await this.cluster.connect();
     console.log('RedisConfig:setup Redis cluster connected successfully.');
     console.log('RedisConfig:setup config.mqtt:=<', config.mqtt, '>');
+    brokerPubSub.setNodeId(this.nodeId);
+    brokerPubSub.setTransport(this);
+    if (typeof this.cluster.subscribe === 'function') {
+      await brokerPubSub.subscribe();
+      console.log('RedisConfig:setup broker Pub/Sub channels subscribed.');
+    }
     await this.updateStoreEndpoints(config.mqtt);
     await this.updateStoreEndpointOfNode(config.mqtt);
+  }
+
+  async publish(channel, message) {
+    return this.cluster.publish(channel, message);
+  }
+
+  async subscribe(channel, callback) {
+    if (!this.cluster || typeof this.cluster.subscribe !== 'function') {
+      return;
+    }
+    return this.cluster.subscribe(channel, callback);
   }
   async updateStoreEndpoints(newEndpoint) {
     let storeEndPoints = await this.cluster.get(KEY_STORE_ENDPOINTS_KEY);
@@ -99,7 +121,11 @@ class RedisConfig {
 
 }
 
-export { RedisConfig };
+export {
+  RedisConfig,
+  BROKER_SUBSCRIPTION_CHANNEL,
+  BROKER_MESSAGE_CHANNEL
+};
 
 
 const sha256PublicKey = () => {
