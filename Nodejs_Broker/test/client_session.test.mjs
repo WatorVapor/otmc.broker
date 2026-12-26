@@ -386,6 +386,79 @@ test('SUBSCRIBE does not grant a topic that only has write permission', () => {
 });
 
 // ---------------------------------------------------------------------------
+// UNSUBSCRIBE
+// ---------------------------------------------------------------------------
+
+const REASON_NO_SUBSCRIPTION_EXISTED = 0x11;
+
+test('UNSUBSCRIBE removes the subscription and replies with UNSUBACK success', () => {
+    const base = topic();
+    const { session, socket } = authenticatedSession([
+        { topic: `${base}/#`, action: 'read' },
+    ]);
+    const topicName = `${base}/a`;
+
+    session.handlePacket(socket, {
+        cmd: 'subscribe',
+        messageId: 10,
+        subscriptions: [{ topic: topicName, qos: 1 }],
+    });
+    socket.writes.length = 0;
+
+    session.handlePacket(socket, {
+        cmd: 'unsubscribe',
+        messageId: 11,
+        unsubscriptions: [topicName],
+    });
+
+    const unsuback = onlyPacket(socket);
+    assert.equal(unsuback.cmd, 'unsuback');
+    assert.equal(unsuback.messageId, 11);
+    assert.deepEqual(unsuback.granted, [REASON_SUCCESS]);
+    assert.deepEqual(session.internal.topics.getSubscriptions(topicName), []);
+});
+
+test('UNSUBSCRIBE reports "no subscription existed" for unknown topics', () => {
+    const base = topic();
+    const { session, socket } = authenticatedSession([
+        { topic: `${base}/#`, action: 'all' },
+    ]);
+
+    session.handlePacket(socket, {
+        cmd: 'unsubscribe',
+        messageId: 12,
+        unsubscriptions: [`${base}/missing`],
+    });
+
+    const unsuback = onlyPacket(socket);
+    assert.equal(unsuback.cmd, 'unsuback');
+    assert.equal(unsuback.messageId, 12);
+    assert.deepEqual(unsuback.granted, [REASON_NO_SUBSCRIPTION_EXISTED]);
+});
+
+test('UNSUBSCRIBE only removes the requesting client and handles multiple topics', () => {
+    const base = topic();
+    const { session, socket } = authenticatedSession([
+        { topic: `${base}/#`, action: 'all' },
+    ]);
+    const subscribed = `${base}/a`;
+    const unknown = `${base}/unknown`;
+
+    session.internal.topics.addSubscription(subscribed, socket.clientId);
+    session.internal.topics.addSubscription(subscribed, 'other-client');
+
+    session.handlePacket(socket, {
+        cmd: 'unsubscribe',
+        messageId: 13,
+        unsubscriptions: [subscribed, unknown],
+    });
+
+    const unsuback = onlyPacket(socket);
+    assert.deepEqual(unsuback.granted, [REASON_SUCCESS, REASON_NO_SUBSCRIPTION_EXISTED]);
+    assert.deepEqual(session.internal.topics.getSubscriptions(subscribed), ['other-client']);
+});
+
+// ---------------------------------------------------------------------------
 // PUBLISH / forwarding
 // ---------------------------------------------------------------------------
 

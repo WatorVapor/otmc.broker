@@ -106,17 +106,20 @@ test('current behaviour: a shorter literal subscription matches deeper topics', 
     assert.deepEqual(topics.getSubscriptions(`${base}/a/b`), ['client-1']);
 });
 
-test('removeSubscription deletes the whole topic, regardless of client id', () => {
+test('removeSubscription removes only the given client and prunes empty topics', () => {
     const topics = new ClientTopic();
     const base = namespace();
 
     topics.addSubscription(`${base}/a`, 'client-1');
     topics.addSubscription(`${base}/a`, 'client-2');
 
-    topics.removeSubscription(`${base}/a`, 'client-1');
+    assert.equal(topics.removeSubscription(`${base}/a`, 'client-1'), true);
+    assert.deepEqual(topics.getSubscriptions(`${base}/a`), ['client-2']);
 
-    // Known limitation: the clientId argument is ignored.
+    assert.equal(topics.removeSubscription(`${base}/a`, 'client-2'), true);
     assert.deepEqual(topics.getSubscriptions(`${base}/a`), []);
+
+    assert.equal(topics.removeSubscription(`${base}/a`, 'client-2'), false);
 });
 
 test('removeClient removes the client from every topic and prunes empty topics', () => {

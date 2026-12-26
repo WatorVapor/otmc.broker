@@ -39,7 +39,8 @@ needed: every external dependency is mocked.
 - `client_certificate.test.mjs` – chain rebuild, root pinning, expiry, leaf
   matching, and challenge-signature verification.
 - `client_session.test.mjs` – CONNECT/AUTH handshake, ACL generation,
-  SUBSCRIBE/PUBLISH handling, forwarding, PINGREQ/DISCONNECT and `delete()`.
+  SUBSCRIBE/UNSUBSCRIBE/PUBLISH handling, forwarding, PINGREQ/DISCONNECT and
+  `delete()`.
 - `redis_config.test.mjs` – node id derivation, endpoint advertisement,
   deduplication, TTLs and the periodic refresh timers.
 - `index.test.mjs` – UDS server bootstrap, connection wiring, disconnect
@@ -54,7 +55,6 @@ a visible test change:
   an exact subscription exists, so wildcard subscribers miss the message.
 - Overlapping wildcard patterns can deliver the same client twice.
 - A shorter literal subscription is treated as a prefix match.
-- `removeSubscription(topic, clientId)` deletes the whole topic.
 - An empty verified-challenge `Set` is not rejected: `handleAuth()` checks
   `.length` instead of `.size`.
 - `ClientSession` creates its parser without `protocolVersion: 5`, so a

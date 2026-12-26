@@ -14,10 +14,18 @@ class ClientTopic {
       subscriptions.set(topic, new Set([clientId]));
     }
   }
-  removeSubscription(topic,clientId) {
+  removeSubscription(topic, clientId) {
     console.log('ClientTopic:removeSubscription:topic=<', topic, '>');
     console.log('ClientTopic:removeSubscription:clientId=<', clientId, '>');
-    subscriptions.delete(topic);
+    const clients = subscriptions.get(topic);
+    if (!clients) {
+      return false;
+    }
+    const removed = clients.delete(clientId);
+    if (clients.size === 0) {
+      subscriptions.delete(topic);
+    }
+    return removed;
   }
 
   getSubscriptions(topic) {

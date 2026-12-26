@@ -10,6 +10,7 @@ const MQTT_5_OPTION = {
 };
 const MQTT_5_REASON_CODE_CONTINUE_AUTH = 0x18;
 const MQTT_5_REASON_CODE_SUCCESS = 0x00;
+const MQTT_5_REASON_CODE_NO_SUBSCRIPTION_EXISTED = 0x11;
 const MQTT_5_REASON_CODE_NOT_AUTHORIZED = 0x87;
 const MQTT_5_GRANTED_CODE_NOT_AUTHORIZED = 0x87;
 
@@ -40,6 +41,9 @@ class ClientSession {
         break;
       case 'subscribe':
         this.internal.handleSubscribe(socket, packet);
+        break;
+      case 'unsubscribe':
+        this.internal.handleUnsubscribe(socket, packet);
         break;
       case 'pingreq':
         this.internal.handlePingreq(socket);
@@ -251,6 +255,37 @@ class ClientSessionInternal {
     }, MQTT_5_OPTION);
 
     socket.write(subackPacket);
+  }
+
+  handleUnsubscribe(socket, packet) {
+    const unsubscriptions = packet.unsubscriptions || [];
+    if (unsubscriptions.length === 0) {
+      console.log('ClientSessionInternal:handleUnsubscribe:no unsubscriptions');
+      return;
+    }
+
+    const granted = [];
+
+    for (const topic of unsubscriptions) {
+      const removed = this.topics.removeSubscription(topic, socket.clientId);
+      if (removed) {
+        granted.push(MQTT_5_REASON_CODE_SUCCESS);
+        console.log(`[Unsubscribe] ${socket.clientId} 取消订阅了: ${topic}`);
+      } else {
+        granted.push(MQTT_5_REASON_CODE_NO_SUBSCRIPTION_EXISTED);
+        console.log(`[Unsubscribe] ${socket.clientId} 未订阅: ${topic}`);
+      }
+    }
+
+    console.log('ClientSessionInternal:handleUnsubscribe:granted=<', granted, '>');
+
+    const unsubackPacket = mqttPacket.generate({
+      cmd: 'unsuback',
+      messageId: packet.messageId,
+      granted
+    }, MQTT_5_OPTION);
+
+    socket.write(unsubackPacket);
   }
 
 
