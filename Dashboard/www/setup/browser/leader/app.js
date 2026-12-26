@@ -7,6 +7,18 @@ const message = (antd && antd.message) || {
   info: (m) => console.info('[info]', m),
 };
 
+// MQTT ACL 规则模板：写入 Space 1st-Level CA 证书的扩展 1.3.6.1.4.1.99999.1.1。
+// 占位符 {{top}}/{{intermediate}}/{{leaf}} 由 Broker 按证书链的 pubKeyHash 填充。
+const MQTT_ACL_OID = '1.3.6.1.4.1.99999.1.1';
+const DEFAULT_MQTT_ACL_RULE = {
+  version: 1,
+  type: 'ceiling',
+  namespace: '{{top}}',
+  pub: ['{{top}}/{{intermediate}}/{{leaf}}/#'],
+  sub: ['{{top}}/#'],
+};
+const DEFAULT_MQTT_ACL_TEXT = JSON.stringify(DEFAULT_MQTT_ACL_RULE, null, 2);
+
 const textEncoder = new TextEncoder();
 
 function concatBytes(...chunks) {
@@ -59,6 +71,14 @@ const derBool = (b) => tlv(0x01, new Uint8Array([b ? 0xff : 0x00]));
 const derOctetString = (bytes) => tlv(0x04, bytes);
 const derBitStringN = (bytes, unusedBits) =>
   tlv(0x03, concatBytes(new Uint8Array([unusedBits]), bytes));
+
+function derX509Extension(oid, critical, valueDer) {
+  return derSequence(
+    ...(critical
+      ? [derOid(oid), derBool(true), derOctetString(valueDer)]
+      : [derOid(oid), derOctetString(valueDer)])
+  );
+}
 
 function ecdsaRawToDer(raw) {
   const half = raw.length / 2;
@@ -240,6 +260,7 @@ const OID_EXT_KEY_USAGE      = '2.5.29.37';
 const OID_SUBJECT_KEY_ID     = '2.5.29.14';
 const OID_AUTHORITY_KEY_ID   = '2.5.29.35';
 const OID_CLIENT_AUTH        = '1.3.6.1.5.5.7.3.2';
+const OID_EXTENSION_REQUEST  = '1.2.840.113549.1.9.14';
 
 function nameFromAttrs(subjectAttrs) {
   const rdnSeq = subjectAttrs
@@ -264,15 +285,55 @@ function derTime(date) {
   return tlv(0x18, textEncoder.encode(pad(y, 4) + body));
 }
 
-async function buildCsrPem(subjectAttrs, publicKeySpki, privateKey) {
+/**
+ * 为需要携带 MQTT ACL 扩展的证书类型构造 CSR 扩展（PKCS#9 extensionRequest）。
+ * 与 edge/leader 的 -addext 扩展集合保持一致，但全部在浏览器内 DER 编码。
+ */
+async function buildAclCsrExtensions(type, spkiDer, aclJson) {
+  const basicConstraints = type.isCa
+    ? derSequence(
+        derBool(true),
+        ...(type.pathLen !== null ? [derInteger(new Uint8Array([type.pathLen]))] : [])
+      )
+    : derSequence();
+  const keyUsage = type.isCa
+    ? derBitStringN(new Uint8Array([0x06]), 1)
+    : derBitStringN(new Uint8Array([0x80]), 7);
+  const ski = new Uint8Array(
+    await crypto.subtle.digest('SHA-1', extractBitStringContent(spkiDer))
+  );
+
+  const extensions = [
+    derX509Extension(OID_BASIC_CONSTRAINTS, true, basicConstraints),
+    derX509Extension(OID_KEY_USAGE, true, keyUsage),
+  ];
+  if (!type.isCa) {
+    extensions.push(
+      derX509Extension(OID_EXT_KEY_USAGE, false, derSequence(derOid(OID_CLIENT_AUTH)))
+    );
+  }
+  extensions.push(
+    derX509Extension(OID_SUBJECT_KEY_ID, false, derOctetString(ski)),
+    derX509Extension(MQTT_ACL_OID, false, derUtf8(aclJson))
+  );
+  return extensions;
+}
+
+async function buildCsrPem(subjectAttrs, publicKeySpki, privateKey, extraExtensions = []) {
   const spki = toUint8Array(publicKeySpki);
   const subject = nameFromAttrs(subjectAttrs);
+  const attributes = extraExtensions && extraExtensions.length
+    ? tlv(0xa0, derSequence(
+        derOid(OID_EXTENSION_REQUEST),
+        derSet(derSequence(...extraExtensions))
+      ))
+    : tlv(0xa0, new Uint8Array(0));
 
   const cri = derSequence(
     derInteger(new Uint8Array([0x00])),
     subject,
     spki,
-    tlv(0xa0, new Uint8Array(0))
+    attributes
   );
 
   const rawSig = new Uint8Array(
@@ -365,6 +426,7 @@ async function issueCertificate({
   issuerPrivateKey,
   isCa,
   pathLen,
+  mqttAcl,
 }) {
   const subjectDer = subjectDerOverride
     ? toUint8Array(subjectDerOverride)
@@ -433,6 +495,10 @@ async function issueCertificate({
     exts.push(ext(OID_AUTHORITY_KEY_ID, false, derSequence(tlv(0x80, aki))));
   }
 
+  if (mqttAcl) {
+    exts.push(ext(MQTT_ACL_OID, false, derUtf8(mqttAcl)));
+  }
+
   const tbs = derSequence(
     tlv(0xa0, derInteger(new Uint8Array([0x02]))),
     derInteger(serial),
@@ -495,6 +561,75 @@ function pemToDerBytes(pem) {
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
+}
+
+function extractCertExtensionValue(certPem, targetOid) {
+  const buf = pemToDerBytes(certPem);
+  const cert = readTLV(buf, 0);
+  if (cert.tag !== 0x30) return null;
+  const tbs = readTLV(buf, cert.valueStart);
+  if (tbs.tag !== 0x30) return null;
+
+  let off = tbs.valueStart;
+  if (buf[off] === 0xa0) off = readTLV(buf, off).rawEnd;
+  // serial, signature, issuer, validity, subject, subjectPublicKeyInfo
+  for (let i = 0; i < 6; i++) {
+    if (off >= tbs.valueEnd) return null;
+    off = readTLV(buf, off).rawEnd;
+  }
+
+  while (off < tbs.valueEnd) {
+    const field = readTLV(buf, off);
+    if (field.tag === 0xa3) {
+      const seq = readTLV(buf, field.valueStart);
+      if (seq.tag !== 0x30) return null;
+      let eoff = seq.valueStart;
+      while (eoff < seq.valueEnd) {
+        const extTlv = readTLV(buf, eoff);
+        if (extTlv.tag !== 0x30) { eoff = extTlv.rawEnd; continue; }
+        let p = extTlv.valueStart;
+        const oidTlv = readTLV(buf, p);
+        if (oidTlv.tag !== 0x06) { eoff = extTlv.rawEnd; continue; }
+        const oid = decodeOid(buf, oidTlv);
+        p = oidTlv.rawEnd;
+        if (p < extTlv.valueEnd && buf[p] === 0x01) {
+          p = readTLV(buf, p).rawEnd; // critical BOOLEAN
+        }
+        if (p < extTlv.valueEnd) {
+          const valTlv = readTLV(buf, p);
+          if (oid === targetOid && valTlv.tag === 0x04) {
+            return buf.slice(valTlv.valueStart, valTlv.valueEnd);
+          }
+        }
+        eoff = extTlv.rawEnd;
+      }
+      return null;
+    }
+    off = field.rawEnd;
+  }
+  return null;
+}
+
+function extractMqttAclFromCertPem(certPem) {
+  const value = extractCertExtensionValue(certPem, MQTT_ACL_OID);
+  if (!value) return null;
+  const buf = toUint8Array(value);
+  const inner = readTLV(buf, 0);
+  if (inner.tag !== 0x0c && inner.tag !== 0x16 && inner.tag !== 0x1e) {
+    throw new Error('MQTT ACL 扩展不是 UTF8String');
+  }
+  return decodeDerString(inner.tag, buf.subarray(inner.valueStart, inner.valueEnd));
+}
+
+function certAclState(certPem, hasAcl) {
+  if (!hasAcl || !certPem) return { certAclText: '', certAclMissing: false };
+  try {
+    const acl = extractMqttAclFromCertPem(certPem);
+    return { certAclText: acl || '', certAclMissing: acl === null };
+  } catch (e) {
+    console.warn('解析证书 MQTT ACL 扩展失败', e);
+    return { certAclText: '', certAclMissing: true };
+  }
 }
 
 function parseSpkiAlgorithm(spkiDer) {
@@ -710,7 +845,7 @@ async function requestRemoteSignature(csrPem, type) {
 const CERT_TYPES = {
   'space-top': {
     label: '空间1级证书Space 1st-Level CA',
-    hint: '由 Client Broker Intermediate CA（client-broker-inter）签发，自身 CA:TRUE、pathlen:2，用于签发 Space 2nd-Level CA。对应脚本第 3 节。',
+    hint: '由 Client Broker Intermediate CA（client-broker-inter）签发，自身 CA:TRUE、pathlen:2，含 MQTT ACL 扩展 1.3.6.1.4.1.99999.1.1，用于签发 Space 2nd-Level CA。对应脚本第 3 节。',
     recordKey: 'client-space-top',
     filePrefix: 'client-space-top',
     subjectDefaults: {
@@ -720,9 +855,10 @@ const CERT_TYPES = {
     isCa: true,
     pathLen: 2,
     remote: true,
+    hasAcl: true,
     caName: 'client-broker-inter',
     caLabel: 'Client Broker Intermediate CA',
-    extDescription: 'basicConstraints=critical,CA:TRUE,pathlen:2、keyUsage=critical,keyCertSign,cRLSign',
+    extDescription: 'basicConstraints=critical,CA:TRUE,pathlen:2、keyUsage=critical,keyCertSign,cRLSign、subjectKeyIdentifier=hash、1.3.6.1.4.1.99999.1.1（MQTT ACL）',
     extFile: [
       '[ v3_req ]',
       'authorityKeyIdentifier = keyid,issuer',
@@ -743,6 +879,7 @@ const CERT_TYPES = {
     isCa: true,
     pathLen: 0,
     remote: false,
+    hasAcl: false,
     caName: 'client-space-top',
     caLabel: 'Space 1st-Level CA',
     extDescription: 'basicConstraints=critical,CA:TRUE,pathlen:0、keyUsage=critical,keyCertSign,cRLSign',
@@ -766,6 +903,7 @@ const CERT_TYPES = {
     isCa: false,
     pathLen: null,
     remote: false,
+    hasAcl: false,
     caName: 'client-space-inter',
     caLabel: 'Space 2nd-Level CA',
     extDescription: 'basicConstraints=CA:FALSE、keyUsage=critical,digitalSignature、extendedKeyUsage=clientAuth',
@@ -942,6 +1080,8 @@ const app = createApp({
       certNotBefore: '',
       certNotAfter: '',
       certIsMock: false,
+      certAclText: '',
+      certAclMissing: false,
     });
 
     const loading = ref(false);
@@ -952,6 +1092,92 @@ const app = createApp({
     const dbError = ref('');
 
     const hasResult = computed(() => !!(result.csrPem || result.publicKeyPem));
+
+    /* ===== MQTT ACL 规则编辑（仅 Space 1st-Level CA） ===== */
+    const aclText = ref(DEFAULT_MQTT_ACL_TEXT);
+    const aclError = ref('');
+    const aclJson = ref(JSON.stringify(DEFAULT_MQTT_ACL_RULE));
+
+    watch(aclText, (val) => {
+      const trimmed = (val || '').trim();
+      if (!trimmed) {
+        aclError.value = 'MQTT ACL 不能为空';
+        return;
+      }
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('顶层必须是 JSON 对象');
+        }
+        aclError.value = '';
+        aclJson.value = JSON.stringify(parsed);
+      } catch (e) {
+        aclError.value = `MQTT ACL JSON 解析失败：${e.message}（继续使用上一次有效规则）`;
+      }
+    });
+
+    const resetAcl = () => {
+      aclText.value = DEFAULT_MQTT_ACL_TEXT;
+    };
+
+    const aclExtLine = computed(() =>
+      `${MQTT_ACL_OID} = ASN1:UTF8String:${aclJson.value}`
+    );
+
+    const extFileText = computed(() => {
+      const t = currentType.value;
+      if (!t.hasAcl) return t.extFile;
+      return `${t.extFile}\n# MQTT ACL 规则模板（占位符由 Broker 填充）\n${aclExtLine.value}`;
+    });
+
+    async function buildExtensionsForType(type, spkiDer) {
+      if (!type.hasAcl) return [];
+      return await buildAclCsrExtensions(type, spkiDer, aclJson.value);
+    }
+
+    let aclRefreshTimer = null;
+
+    async function refreshAclCsr() {
+      const typeKey = currentTypeKey.value;
+      const type = currentType.value;
+      if (!type.hasAcl || !result.csrPem) return;
+      try {
+        const rec = await dbGet(type.recordKey);
+        if (!rec || !rec.privateKey) return;
+        const extensions = await buildExtensionsForType(
+          type,
+          toUint8Array(rec.publicKeySpki)
+        );
+        const csrPem = await buildCsrPem(
+          rec.subjectAttrs,
+          rec.publicKeySpki,
+          rec.privateKey,
+          extensions
+        );
+        if (currentTypeKey.value !== typeKey) return;
+        result.csrPem = csrPem;
+      } catch (e) {
+        console.warn('刷新 CSR MQTT ACL 扩展失败', e);
+      }
+    }
+
+    watch(aclJson, () => {
+      if (!currentType.value.hasAcl || !result.csrPem) return;
+      if (aclRefreshTimer) clearTimeout(aclRefreshTimer);
+      aclRefreshTimer = setTimeout(() => {
+        aclRefreshTimer = null;
+        refreshAclCsr();
+      }, 300);
+    });
+
+    async function ensureAclCsrCurrent() {
+      if (aclRefreshTimer) {
+        clearTimeout(aclRefreshTimer);
+        aclRefreshTimer = null;
+      }
+      await refreshAclCsr();
+      return result.csrPem;
+    }
 
     const extCsrPem = ref('');
     const extCsrInfo = ref(null);
@@ -1180,16 +1406,22 @@ const app = createApp({
 
     const signCommand = computed(() => {
       const t = currentType.value;
-      return `openssl x509 -req \\
-  -in ${t.filePrefix}.csr \\
-  -CA ${t.caName}.crt \\
-  -CAkey ${t.caName}.key \\
-  -CAcreateserial \\
-  -sha384 \\
-  -days 36500 \\
-  -out ${t.filePrefix}.crt \\
-  -extfile ${t.filePrefix}.ext \\
-  -extensions v3_req`;
+      const lines = [
+        'openssl x509 -req \\',
+        `  -in ${t.filePrefix}.csr \\`,
+        `  -CA ${t.caName}.crt \\`,
+        `  -CAkey ${t.caName}.key \\`,
+        '  -CAcreateserial \\',
+        '  -sha384 \\',
+        '  -days 36500 \\',
+      ];
+      if (t.hasAcl) lines.push('  -copy_extensions copy \\');
+      lines.push(
+        `  -out ${t.filePrefix}.crt \\`,
+        `  -extfile ${t.filePrefix}.ext \\`,
+        '  -extensions v3_req'
+      );
+      return lines.join('\n');
     });
 
     const signButtonLabel = computed(() => {
@@ -1204,6 +1436,7 @@ const app = createApp({
         csrPem: '', publicKeyPem: '', subject: '', createdAt: '',
         certPem: '', certSerial: '', certIssuer: '',
         certNotBefore: '', certNotAfter: '', certIsMock: false,
+        certAclText: '', certAclMissing: false,
       });
     }
 
@@ -1235,10 +1468,15 @@ const app = createApp({
           return false;
         }
 
+        const csrExtensions = await buildExtensionsForType(
+          t,
+          toUint8Array(record.publicKeySpki)
+        );
         const csrPem = await buildCsrPem(
           record.subjectAttrs,
           record.publicKeySpki,
-          record.privateKey
+          record.privateKey,
+          csrExtensions
         );
 
         fillFormFromAttrs(record.subjectAttrs);
@@ -1259,6 +1497,8 @@ const app = createApp({
           }
         }
 
+        const aclState = certAclState(record.certPem || '', t.hasAcl);
+
         Object.assign(result, {
           csrPem,
           publicKeyPem: pemFromDer(toUint8Array(record.publicKeySpki), 'PUBLIC KEY'),
@@ -1270,6 +1510,8 @@ const app = createApp({
           certNotBefore,
           certNotAfter,
           certIsMock: false,
+          certAclText: aclState.certAclText,
+          certAclMissing: aclState.certAclMissing,
         });
 
         hasStored.value = true;
@@ -1359,7 +1601,8 @@ const app = createApp({
       try {
         const { keyPair, spki, attrs, subject, createdAt } = await generateKeyPairAndStore();
 
-        const csrPem = await buildCsrPem(attrs, spki, keyPair.privateKey);
+        const csrExtensions = await buildExtensionsForType(currentType.value, spki);
+        const csrPem = await buildCsrPem(attrs, spki, keyPair.privateKey, csrExtensions);
 
         Object.assign(result, {
           csrPem,
@@ -1368,6 +1611,7 @@ const app = createApp({
           createdAt,
           certPem: '', certSerial: '', certIssuer: '',
           certNotBefore: '', certNotAfter: '', certIsMock: false,
+          certAclText: '', certAclMissing: false,
         });
 
         hasStored.value = true;
@@ -1397,6 +1641,7 @@ const app = createApp({
         let cert;
 
         if (t.remote) {
+          if (t.hasAcl) await ensureAclCsrCurrent();
           cert = await requestRemoteSignature(result.csrPem, t);
         } else {
           const selfRec = await dbGet(t.recordKey);
@@ -1429,6 +1674,7 @@ const app = createApp({
             issuerPrivateKey: parentRec.privateKey,
             isCa: t.isCa,
             pathLen: t.pathLen,
+            mqttAcl: t.hasAcl ? aclJson.value : undefined,
           });
 
           cert.issuer = parentRec.subject ||
@@ -1501,6 +1747,8 @@ const app = createApp({
           console.warn('写回证书失败（不影响本次签发结果）', e);
         }
 
+        const aclState = certAclState(cert.pem, t.hasAcl);
+
         Object.assign(result, {
           certPem: cert.pem,
           certSerial: finalSerial,
@@ -1508,13 +1756,22 @@ const app = createApp({
           certNotBefore: finalNotBefore,
           certNotAfter: finalNotAfter,
           certIsMock: !!cert.isMock,
+          certAclText: aclState.certAclText,
+          certAclMissing: aclState.certAclMissing,
         });
 
-        message.success(
-          t.remote
-            ? `${t.label} 获取 OTMC 签发证书`
-            : `${t.label} 已用本机 ${t.caLabel} 密钥完成签发`
-        );
+        if (t.hasAcl && aclState.certAclMissing) {
+          message.warning(
+            `${t.label} 已签发，但证书缺少 MQTT ACL 扩展 ${MQTT_ACL_OID}` +
+            `（请确认签发服务端已使用 -copy_extensions copy 复制 CSR 扩展）`
+          );
+        } else {
+          message.success(
+            t.remote
+              ? `${t.label} 获取 OTMC 签发证书`
+              : `${t.label} 已用本机 ${t.caLabel} 密钥完成签发`
+          );
+        }
       } catch (e) {
         console.error(e);
         message.error('签发失败：' + (e && e.message ? e.message : e));
@@ -1590,6 +1847,7 @@ const app = createApp({
       subjectFields, form, result, loading, signing, hasStored, cryptoOk, indexedDbOk, dbError,
       hasResult, subjectString,
       typeOptions, currentTypeKey, currentType, signCommand, signButtonLabel,
+      aclText, aclError, aclExtLine, resetAcl, extFileText,
       dbName: DB_NAME,
       onTypeChange, onGenerate, onLoad, onSign, onClear,
       extCsrPem, extCsrInfo, extCsrError, extCsrVerify, extSigning,

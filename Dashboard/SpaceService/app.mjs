@@ -13,6 +13,24 @@ const exec = promisify(execFile);
 export const DEFAULT_CLIENT_ROOT = '/usr/local/etc/certs/client_cert';
 export const DEFAULT_TEMP_DIR = '/var/run/otmc';
 
+const MQTT_ACL_OID = '1.3.6.1.4.1.99999.1.1';
+// DER encoding of OID 1.3.6.1.4.1.99999.1.1 (tag + length + content).
+const MQTT_ACL_OID_DER = Buffer.from(
+  [0x06, 0x0a, 0x2b, 0x06, 0x01, 0x04, 0x01, 0x86, 0x8d, 0x1f, 0x01, 0x01]
+);
+
+function csrHasMqttAcl(csrPem) {
+  try {
+    const b64 = String(csrPem)
+      .replace(/-----[^-]+-----/g, '')
+      .replace(/\s+/g, '');
+    if (!b64) return false;
+    return Buffer.from(b64, 'base64').includes(MQTT_ACL_OID_DER);
+  } catch {
+    return false;
+  }
+}
+
 export const PROFILE = {
   'space-1st-level': {
     caName: 'client-broker-inter',
@@ -67,6 +85,7 @@ export function createApp({
 
     const reqCSRPath = `${run_ws}/request_temp.csr`;
     const respCRTPath = `${run_ws}/response_temp.crt`;
+    let tempExtPath = null;
 
     let response;
     try {
@@ -86,6 +105,27 @@ export function createApp({
       if (!cn || !matchProfile.cnPattern.test(cn)) {
         response = { status: 400, body: { error: 'subject policy violation' } };
       } else {
+        // CSR 携带 MQTT ACL extensionRequest 时，用 -copy_extensions copy 复制到证书；
+        // 若服务端 ext 文件也声明了同一个 OID，先移除它，避免覆盖浏览器提交的 ACL。
+        const hasMqttAcl = csrHasMqttAcl(csr);
+        let signExtPathForRequest = signExtPath;
+        if (hasMqttAcl) {
+          try {
+            const baseExt = await fs.readFile(signExtPath, 'utf8');
+            if (baseExt.includes(MQTT_ACL_OID)) {
+              const stripped = baseExt
+                .split(/\r?\n/)
+                .filter((line) => !line.trim().startsWith(MQTT_ACL_OID))
+                .join('\n');
+              tempExtPath = path.join(run_ws, 'request_temp.ext');
+              await fs.writeFile(tempExtPath, stripped, 'utf8');
+              signExtPathForRequest = tempExtPath;
+            }
+          } catch (e) {
+            console.warn('prepare signing ext file failed', e);
+          }
+        }
+
         // 3) 用 CA 私钥签发
         await exec('openssl', [
           'x509', '-req',
@@ -95,8 +135,9 @@ export function createApp({
           '-CAserial', signSrlPath,
           '-CAcreateserial',
           '-sha384', '-days', '36500',
-          '-extfile', signExtPath,
+          '-extfile', signExtPathForRequest,
           '-extensions', 'v3_req',
+          ...(hasMqttAcl ? ['-copy_extensions', 'copy'] : []),
           '-out', respCRTPath,
         ]);
 
@@ -132,6 +173,7 @@ export function createApp({
       // half-written temp files.
       await fs.rm(reqCSRPath, { force: true }).catch(() => {});
       await fs.rm(respCRTPath, { force: true }).catch(() => {});
+      if (tempExtPath) await fs.rm(tempExtPath, { force: true }).catch(() => {});
     }
 
     return res.status(response.status).json(response.body);

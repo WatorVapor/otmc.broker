@@ -59,6 +59,17 @@
     }
     .secure-box.ca { background: #fff2e8; border-color: #ffbb96; color: #612500; }
 
+    /* ===== MQTT ACL 编辑框 ===== */
+    .acl-editor.ant-input {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12.5px;
+      line-height: 1.6;
+    }
+    .acl-status {
+      color: #389e0d;
+      font-size: 12px;
+    }
+
     .cert-type-seg.ant-segmented {
       padding: 6px !important;
       background: #eef2f7 !important;

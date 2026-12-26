@@ -88,6 +88,35 @@
               </a-row>
             </a-form>
 
+            <a-form v-if="currentType.hasAcl" layout="vertical">
+              <a-form-item label="MQTT ACL 规则（JSON，写入证书扩展 1.3.6.1.4.1.99999.1.1）" style="margin-bottom: 8px">
+                <a-textarea
+                  v-model:value="aclText"
+                  :rows="7"
+                  class="acl-editor"
+                  spellcheck="false"
+                  placeholder="输入 MQTT ACL JSON 对象"
+                />
+                <a-space style="margin-top: 8px" wrap>
+                  <a-button size="small" @click="resetAcl">恢复默认 ACL</a-button>
+                  <span v-if="!aclError" class="acl-status">JSON 有效</span>
+                </a-space>
+                <a-alert
+                  v-if="aclError"
+                  type="error"
+                  show-icon
+                  :message="aclError"
+                  style="margin-top: 8px"
+                />
+              </a-form-item>
+            </a-form>
+            <p v-if="currentType.hasAcl" class="tip" style="margin: -4px 0 16px">
+              占位符 <span class="mono" v-pre>{{top}}</span> /
+              <span class="mono" v-pre>{{intermediate}}</span> /
+              <span class="mono" v-pre>{{leaf}}</span> 由 Broker 按证书链的 pubKeyHash 填充；
+              ACL 会实时写入浏览器生成的 CSR（PKCS#9 extensionRequest），供服务端签发时复制到证书。
+            </p>
+
             <a-descriptions :column="1" size="small" bordered>
               <a-descriptions-item label="Subject 字符串">
                 <span class="mono">{{ subjectString || '(空)' }}</span>
@@ -100,6 +129,12 @@
                   CA:TRUE · pathlen:{{ currentType.pathLen }} · 可签发下级证书
                 </a-tag>
                 <a-tag v-else color="blue">End-Entity · clientAuth</a-tag>
+              </a-descriptions-item>
+              <a-descriptions-item label="扩展配置">
+                <span class="mono">{{ currentType.extDescription }}</span>
+              </a-descriptions-item>
+              <a-descriptions-item v-if="currentType.hasAcl" label="MQTT ACL 扩展">
+                <span class="mono">{{ aclExtLine }}</span>
               </a-descriptions-item>
               <a-descriptions-item label="等价 openssl">
                 <span class="mono">
@@ -141,6 +176,10 @@
               <template v-if="currentType.remote">
                 把 CSR 通过 HTTPS 提交到 OTMC 总服务器的签发接口，由服务器侧的
                 <span class="mono">client-broker-inter</span> 私钥签发 1 级 CA 证书。
+                <template v-if="currentType.hasAcl">
+                  当前 CSR 通过 PKCS#9 <span class="mono">extensionRequest</span> 携带包含 MQTT ACL 在内的证书扩展，
+                  服务端签发需使用 <span class="mono">-copy_extensions copy</span> 复制 CSR 扩展。
+                </template>
               </template>
               <template v-else>
                 用本机 IndexedDB 中上级 CA（<span class="mono">{{ currentType.caName }}</span>）的不可导出私钥，
@@ -355,7 +394,25 @@
                 <a-descriptions-item label="有效期">
                   <span class="mono">{{ result.certNotBefore || '-' }} → {{ result.certNotAfter || '-' }}</span>
                 </a-descriptions-item>
+                <a-descriptions-item v-if="currentType.hasAcl" label="MQTT ACL 扩展">
+                  <a-tag v-if="result.certAclText" color="green">已写入</a-tag>
+                  <a-tag v-else-if="result.certAclMissing" color="red">缺失</a-tag>
+                  <span v-else class="mono">-</span>
+                  <div
+                    v-if="result.certAclText"
+                    class="mono"
+                    style="margin-top: 4px; white-space: pre-wrap; word-break: break-all"
+                  >{{ result.certAclText }}</div>
+                </a-descriptions-item>
               </a-descriptions>
+
+              <a-alert
+                v-if="currentType.hasAcl && result.certAclMissing"
+                type="warning"
+                show-icon
+                style="margin-bottom: 8px"
+                message="证书中未找到 MQTT ACL 扩展：请确认服务端使用 -copy_extensions copy 复制 CSR 中的扩展，且 ext 文件没有覆盖此 OID。"
+              ></a-alert>
 
               <a-textarea :rows="8" :value="result.certPem" readonly class="pem-text" />
             </div>
@@ -374,16 +431,29 @@
                 </a-typography-paragraph>
 
                 <a-typography-paragraph style="margin: 0 0 4px">
-                  扩展文件 <span class="mono">{{ currentType.filePrefix }}.ext</span>：
+                  <template v-if="currentType.hasAcl">
+                    服务端参考扩展文件 <span class="mono">{{ currentType.filePrefix }}.ext</span>
+                    （MQTT ACL 通过 CSR 的 extensionRequest 携带，签发时需 -copy_extensions copy）：
+                  </template>
+                  <template v-else>
+                    扩展文件 <span class="mono">{{ currentType.filePrefix }}.ext</span>：
+                  </template>
                 </a-typography-paragraph>
-                <pre class="mono" style="margin: 0 0 12px; white-space: pre-wrap">{{ currentType.extFile }}</pre>
+                <pre class="mono" style="margin: 0 0 12px; white-space: pre-wrap">{{ extFileText }}</pre>
 
                 <a-typography-paragraph style="margin: 0 0 4px">签发命令：</a-typography-paragraph>
                 <pre class="mono" style="margin:0; white-space:pre-wrap">{{ signCommand }}</pre>
               </a-collapse-panel>
             </a-collapse>
 
-            <a-typography-paragraph type="secondary" style="margin: 12px 0 0">
+            <a-typography-paragraph v-if="currentType.hasAcl" type="secondary" style="margin: 12px 0 0">
+              注意 1：Space 1st-Level CA 的 CSR 通过 PKCS#9
+              <span class="mono">extensionRequest</span> 携带 basicConstraints、keyUsage、
+              subjectKeyIdentifier 以及 MQTT ACL 扩展（<span class="mono">1.3.6.1.4.1.99999.1.1</span>，
+              ASN1:UTF8String JSON）；服务端签发时需使用 <span class="mono">-copy_extensions copy</span>
+              复制 CSR 扩展，且 ext 文件不要覆盖该 ACL OID，否则会以 ext 文件内容为准。
+            </a-typography-paragraph>
+            <a-typography-paragraph v-else type="secondary" style="margin: 12px 0 0">
               注意 1：CSR 本身不携带证书扩展。签发时请使用上方展示的
               <span class="mono">{{ currentType.filePrefix }}.ext</span>
               （{{ currentType.extDescription }}），与 bash 脚本保持一致。
