@@ -55,8 +55,6 @@ a visible test change:
 - Overlapping wildcard patterns can deliver the same client twice.
 - A shorter literal subscription is treated as a prefix match.
 - `removeSubscription(topic, clientId)` deletes the whole topic.
-- `ClientSession.delete()` throws before a successful AUTH because
-  `internal.acl` does not exist yet.
 - An empty verified-challenge `Set` is not rejected: `handleAuth()` checks
   `.length` instead of `.size`.
 - `ClientSession` creates its parser without `protocolVersion: 5`, so a

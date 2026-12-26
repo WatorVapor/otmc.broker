@@ -92,7 +92,7 @@ The root `valkey` service is stale: its bind source `./valkey/valkey.conf` is a 
 - `dynamic-backend` only adds backends; `BackendOfHaproxy.deleteBackend()` exists but is never called. A decommissioned node keeps its `mqtt_backend_*.cfg` and stays a routing candidate until you remove the file and reload.
 - `mqtt_route.lua`'s `REDIS_HOST`/`REDIS_PORT` constants (`127.0.0.1:16379`) are unused/stale; routing only sees backends currently in `core.backends`, i.e. generated cfg files after a reload.
 - Generated backend files are ignored by `HAProxy_Gate/backends/.gitignore`; never commit them. Keep only `empty.cfg` (the compose command points HAProxy at the whole `backends/` directory).
-- Broker process landmines: `ClientSession.delete()` dereferences `internal.acl`, which only exists after a successful AUTH, so a client that disconnects or fails AUTH can throw from the socket close handler and take the process down. QoS 2 is incomplete (PUBREC is sent, PUBREL/PUBCOMP are never handled).
+- Broker process landmines: QoS 2 is incomplete (PUBREC is sent, PUBREL/PUBCOMP are never handled).
 - `ClientTopic.getSubscriptions()` returns only exact-topic subscribers when an exact subscription exists, so wildcard subscribers miss messages in that case; overlapping wildcard patterns can also deliver duplicates.
 - `ClientAcl`, `ClientTopic`, and `ClientCollector` store state in module-level Maps, so separate instances share it; don't rely on per-session isolation.
 - Root `build/` is an ignored CMake FetchContent tree (async_mqtt sources plus `mqtt_uds_broker`); don't edit or commit it as repo source.

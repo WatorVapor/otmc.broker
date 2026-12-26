@@ -598,12 +598,16 @@ test('delete removes the client, challenge, ACL and topic subscriptions', () => 
     assert.deepEqual(session.internal.topics.getSubscriptions(topicName), []);
 });
 
-test('current behaviour: delete before AUTH throws because internal.acl is not created yet', () => {
+test('delete before AUTH cleans up without throwing', () => {
     const session = new ClientSession(createSocket());
+    session.internal.collect.addClient('never-authenticated', session);
+    session.internal.collect.addChallenge('never-authenticated', 'challenge-1');
 
-    // Known landmine: index.mjs calls delete() from the socket close/error
-    // handlers even when AUTH never completed.
-    assert.throws(() => session.delete('never-authenticated'), TypeError);
+    assert.doesNotThrow(() => session.delete('never-authenticated'));
+
+    assert.equal(session.internal.collect.getClient('never-authenticated'), undefined);
+    assert.equal(session.internal.collect.getChallenge('never-authenticated'), undefined);
+    assert.equal(session.internal.acl.getAcl('never-authenticated'), undefined);
 });
 
 test('parse feeds a generated CONNECT packet into handleConnect', () => {

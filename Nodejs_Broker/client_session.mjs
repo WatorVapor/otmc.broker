@@ -79,6 +79,7 @@ class ClientSessionInternal {
   constructor() {
     this.collect = new ClientCollector();
     this.topics = new ClientTopic();
+    this.acl = new ClientAcl();
   }
 
   handleConnect(socket, packet, client) {
@@ -187,7 +188,6 @@ class ClientSessionInternal {
         acl: JSON.stringify(aclConfig)
       }
     };
-    this.acl = new ClientAcl();
     this.acl.addAcl(socket.clientId, aclConfig);
     console.log('ClientSessionInternal:handleAuth:properties=<', properties, '>');
     this.sendConnack(socket, MQTT_5_REASON_CODE_SUCCESS, properties, false);
