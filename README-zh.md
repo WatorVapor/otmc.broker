@@ -291,6 +291,7 @@ token 是 JSON，包含 `v`、`alg: ECDSA-P384-SHA384`、`ts`、`cid`、`payload
 - 它使用 `client_cert/client-broker-inter.{crt,key}` 和 `client-space-top.{ext,srl}` 签名。
 - 如果 CSR 包含 MQTT ACL OID `1.3.6.1.4.1.99999.1.1`，它会从基础扩展文件中移除该 OID，并向 `openssl` 传递 `-copy_extensions copy`。
 - 服务内部真实路由是 `/sign/client/space-1st-level`。
+- `GET /pow/challenge` 在内存中签发一次性、5 分钟有效的 SHA-256 工作量证明挑战（默认 18 个前导零位，上限 10,000 条）。签名请求必须携带 `pow: { challenge, nonce }`，且 `SHA-256("<challenge>:<nonce>")` 至少具有 `difficulty` 个前导零位；浏览器 leader 安装页面会自动完成计算。
 - 每个请求的工作目录以 CSR 的 SHA-256 命名，临时 CSR/证书/扩展文件随后会被删除。
 - `authenticateBearer` 当前是 no-op，`SIGN_TOKEN` 未使用，因此 HTTP API 没有真正的认证。
 

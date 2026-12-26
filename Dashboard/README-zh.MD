@@ -60,9 +60,12 @@ npm run dev             # 删除旧 socket，然后运行 server.mjs
 | `/setup/` | 角色选择 |
 | `/setup/browser/leader/`、`/setup/browser/follower/` | 浏览器 leader/follower 安装 |
 | `/setup/edge/leader/`、`/setup/edge/follower/` | 边缘 leader/follower 安装 |
+| `GET /api/v1/space/pow/challenge` | 签发一次性工作量证明挑战 |
 | `POST /api/v1/space/sign/client/space-1st-level` | 签署 Space 一级 CSR |
 
 nginx 将公共路由映射到服务的真实路由 `/sign/client/space-1st-level`。仅存在 `space-1st-level` 配置文件；CSR CN 必须匹配 `^OTMC-Client_Intermediate_4_Space_1st_level_Cert$`。签名使用 `client_cert/client-broker-inter.{crt,key}` 和 `client-space-top.{ext,srl}`。
+
+签名路由受比特币式工作量证明保护，用于防止恶意注册。`GET /api/v1/space/pow/challenge` 返回 `{ algorithm, challenge, difficulty, expiresAt, expiresIn }`，其中 `algorithm` 为 `sha256`，默认难度为 18 个前导零位，有效期为 5 分钟。签名请求必须携带 `pow: { challenge, nonce }`，且 `"<challenge>:<nonce>"` 的 SHA-256 至少具有 `difficulty` 个前导零位。已解出的挑战只能使用一次；未解出的挑战保存在内存中，上限 10,000 条，服务重启后重置。`www/setup/browser/leader/` 在 POST CSR 前会自动获取并计算挑战。
 
 `authenticateBearer` 当前是空操作，`SIGN_TOKEN` 未使用，因此 HTTP API 没有真正的认证。不要将其暴露到本地 nginx 之外。
 
@@ -77,7 +80,7 @@ nginx 将公共路由映射到服务的真实路由 `/sign/client/space-1st-leve
 
   token 包含 DER 链（叶子、二级 CA、一级 CA）、时间戳、客户端 ID 以及 ECDSA P-384/SHA-384 签名。每次连接都会重新签署 `<clientId>|<timestamp>`。从 IndexedDB 读取时优先使用 leader 存储，回退到 follower 存储。
 
-- `www/setup/browser/leader/` 将 CSR POST 到 `POST /api/v1/space/sign/client/space-1st-level`。其他安装页面在本地生成密钥和 CSR；follower 页面可以将叶子证书和链导入 IndexedDB。
+- `www/setup/browser/leader/` 在计算工作量证明挑战后，将 CSR POST 到 `POST /api/v1/space/sign/client/space-1st-level`。其他安装页面在本地生成密钥和 CSR；follower 页面可以将叶子证书和链导入 IndexedDB。
 
 IndexedDB 数据库：`omtc-mtls-keystore`（注意拼写）。存储：`browser_leader_cert_and_keys`、`browser_follower_cert_and_keys`。键：`client-space-top`、`client-space-inter`、`client-space-leaf`。
 

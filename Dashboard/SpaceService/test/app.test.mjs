@@ -76,7 +76,7 @@ mock.method(console, 'log', (...args) => logs.push(args));
 mock.method(console, 'warn', (...args) => warns.push(args));
 mock.method(console, 'error', (...args) => errors.push(args));
 
-const { createApp } = await import('../app.mjs');
+const { createApp, DEFAULT_POW_DIFFICULTY } = await import('../app.mjs');
 
 // ---------------------------------------------------------------------------
 // Harness helpers
@@ -86,7 +86,7 @@ const servers = [];
 const roots = [];
 
 async function startApp(options) {
-  const app = createApp(options);
+  const app = createApp({ powDifficulty: 8, ...options });
   const server = http.createServer(app);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -111,6 +111,43 @@ async function postJson(base, body, init = {}) {
 
 function sha256(value) {
   return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+function leadingZeroBits(buf) {
+  let bits = 0;
+  for (const byte of buf) {
+    if (byte === 0) {
+      bits += 8;
+      continue;
+    }
+    bits += Math.clz32(byte) - 24;
+    break;
+  }
+  return bits;
+}
+
+function solvePow(challenge, difficulty) {
+  for (let nonce = 0; ; nonce++) {
+    const nonceText = String(nonce);
+    const digest = crypto.createHash('sha256')
+      .update(`${challenge}:${nonceText}`, 'utf8')
+      .digest();
+    if (leadingZeroBits(digest) >= difficulty) return nonceText;
+  }
+}
+
+async function getPowChallenge(base) {
+  const res = await fetch(`${base}/pow/challenge`);
+  return { res, body: await res.json() };
+}
+
+async function postSigned(base, body = {}, init = {}) {
+  const { body: challenge } = await getPowChallenge(base);
+  const nonce = solvePow(challenge.challenge, challenge.difficulty);
+  return postJson(base, {
+    ...body,
+    pow: { challenge: challenge.challenge, nonce },
+  }, init);
 }
 
 async function exists(filePath) {
@@ -163,7 +200,7 @@ test('signs a CSR with the configured CA and returns certificate metadata', asyn
   const { base } = await startApp({ clientRoot, tempDir });
   const csr = '-----BEGIN CERTIFICATE REQUEST-----\nGOOD\n-----END CERTIFICATE REQUEST-----\n';
 
-  const res = await postJson(base, { csr, profile: 'space-1st-level' });
+  const res = await postSigned(base, { csr, profile: 'space-1st-level' });
   const body = await res.json();
 
   assert.equal(res.status, 200);
@@ -185,7 +222,7 @@ test('passes the expected openssl arguments for verify, subject and signing', as
   const { base } = await startApp({ clientRoot, tempDir });
   const csr = 'CSR-CONTENT';
 
-  assert.equal((await postJson(base, { csr, profile: 'space-1st-level' })).status, 200);
+  assert.equal((await postSigned(base, { csr, profile: 'space-1st-level' })).status, 200);
 
   const runDir = path.join(tempDir, sha256(csr));
   const csrPath = path.join(runDir, 'request_temp.csr');
@@ -215,7 +252,7 @@ test('removes the temporary CSR and certificate after a successful request', asy
   const { base } = await startApp({ clientRoot, tempDir });
   const csr = 'CSR-CONTENT';
 
-  assert.equal((await postJson(base, { csr, profile: 'space-1st-level' })).status, 200);
+  assert.equal((await postSigned(base, { csr, profile: 'space-1st-level' })).status, 200);
 
   const runDir = path.join(tempDir, sha256(csr));
   assert.equal(await exists(path.join(runDir, 'request_temp.csr')), false);
@@ -226,7 +263,7 @@ test('accepts requests without an Authorization header (bearer check is a no-op)
   const { clientRoot, tempDir } = await makeWorkspace();
   const { base } = await startApp({ clientRoot, tempDir });
 
-  const res = await postJson(base, { csr: 'CSR', profile: 'space-1st-level' });
+  const res = await postSigned(base, { csr: 'CSR', profile: 'space-1st-level' });
   assert.equal(res.status, 200);
 });
 
@@ -234,9 +271,9 @@ test('derives a stable requestId per CSR and separate work dirs per CSR', async 
   const { clientRoot, tempDir } = await makeWorkspace();
   const { base } = await startApp({ clientRoot, tempDir });
 
-  const first = await (await postJson(base, { csr: 'one', profile: 'space-1st-level' })).json();
-  const again = await (await postJson(base, { csr: 'one', profile: 'space-1st-level' })).json();
-  const second = await (await postJson(base, { csr: 'two', profile: 'space-1st-level' })).json();
+  const first = await (await postSigned(base, { csr: 'one', profile: 'space-1st-level' })).json();
+  const again = await (await postSigned(base, { csr: 'one', profile: 'space-1st-level' })).json();
+  const second = await (await postSigned(base, { csr: 'two', profile: 'space-1st-level' })).json();
 
   assert.equal(first.requestId, again.requestId);
   assert.notEqual(first.requestId, second.requestId);
@@ -290,7 +327,7 @@ test('rejects a CSR whose CN violates the profile pattern', async () => {
   const { base } = await startApp({ clientRoot, tempDir });
   execState.subjectCN = 'evil.example.com';
 
-  const res = await postJson(base, { csr: 'CSR', profile: 'space-1st-level' });
+  const res = await postSigned(base, { csr: 'CSR', profile: 'space-1st-level' });
   assert.equal(res.status, 400);
   assert.deepEqual(await res.json(), { error: 'subject policy violation' });
 
@@ -309,7 +346,7 @@ test('rejects a subject without any CN', async () => {
     return defaultExecImpl(command, args);
   };
 
-  const res = await postJson(base, { csr: 'CSR', profile: 'space-1st-level' });
+  const res = await postSigned(base, { csr: 'CSR', profile: 'space-1st-level' });
   assert.equal(res.status, 400);
   assert.deepEqual(await res.json(), { error: 'subject policy violation' });
 });
@@ -332,6 +369,180 @@ test('only the exact signing route is served', async () => {
 });
 
 // ---------------------------------------------------------------------------
+// Proof-of-work protection
+// ---------------------------------------------------------------------------
+
+test('issues fresh sha256 proof-of-work challenges', async () => {
+  const { clientRoot, tempDir } = await makeWorkspace();
+  const { base } = await startApp({ clientRoot, tempDir, powDifficulty: 12 });
+
+  const firstRes = await fetch(`${base}/pow/challenge`);
+  assert.equal(firstRes.status, 200);
+  assert.equal(firstRes.headers.get('cache-control'), 'no-store');
+  const first = await firstRes.json();
+  assert.equal(first.algorithm, 'sha256');
+  assert.match(first.challenge, /^[0-9a-f]{64}$/);
+  assert.equal(first.difficulty, 12);
+  assert.equal(first.expiresIn, 300);
+  assert.ok(Date.parse(first.expiresAt) > Date.now() - 1000);
+
+  const second = await (await fetch(`${base}/pow/challenge`)).json();
+  assert.match(second.challenge, /^[0-9a-f]{64}$/);
+  assert.notEqual(first.challenge, second.challenge);
+});
+
+test('uses the default difficulty when none is configured', async () => {
+  const { clientRoot, tempDir } = await makeWorkspace();
+  const { base } = await startApp({ clientRoot, tempDir, powDifficulty: undefined });
+
+  const { body } = await getPowChallenge(base);
+  assert.equal(body.difficulty, DEFAULT_POW_DIFFICULTY);
+  assert.equal(body.difficulty, 18);
+});
+
+test('rejects invalid proof-of-work options', () => {
+  for (const powDifficulty of [0, -1, 1.5, 65, '8', null]) {
+    assert.throws(() => createApp({ powDifficulty }), /powDifficulty/, `powDifficulty=${String(powDifficulty)}`);
+  }
+  for (const powTtlMs of [0, -1, NaN, Infinity, '5']) {
+    assert.throws(() => createApp({ powTtlMs }), /powTtlMs/, `powTtlMs=${String(powTtlMs)}`);
+  }
+  for (const maxPowChallenges of [0, -1, 1.5, '2']) {
+    assert.throws(() => createApp({ maxPowChallenges }), /maxPowChallenges/, `maxPowChallenges=${String(maxPowChallenges)}`);
+  }
+});
+
+test('rejects a signing request without a proof of work', async () => {
+  const { clientRoot, tempDir } = await makeWorkspace();
+  const { base } = await startApp({ clientRoot, tempDir });
+
+  const res = await postJson(base, { csr: 'CSR', profile: 'space-1st-level' });
+  assert.equal(res.status, 400);
+  assert.deepEqual(await res.json(), { error: 'pow is required' });
+  assert.equal(execState.calls.length, 0);
+  assert.deepEqual(await fs.readdir(tempDir), []);
+});
+
+test('rejects malformed proof-of-work payloads', async () => {
+  const { clientRoot, tempDir } = await makeWorkspace();
+  const { base } = await startApp({ clientRoot, tempDir });
+  const zeroChallenge = '0'.repeat(64);
+  const cases = [
+    [null, 'pow is required'],
+    ['not-an-object', 'pow is required'],
+    [[], 'pow is required'],
+    [{}, 'invalid pow challenge'],
+    [{ challenge: 'abc', nonce: '1' }, 'invalid pow challenge'],
+    [{ challenge: 'G'.repeat(64), nonce: '1' }, 'invalid pow challenge'],
+    [{ challenge: zeroChallenge }, 'invalid pow nonce'],
+    [{ challenge: zeroChallenge, nonce: '' }, 'invalid pow nonce'],
+    [{ challenge: zeroChallenge, nonce: 'bad nonce' }, 'invalid pow nonce'],
+    [{ challenge: zeroChallenge, nonce: 'a'.repeat(129) }, 'invalid pow nonce'],
+    [{ challenge: zeroChallenge, nonce: '1' }, 'invalid or used pow challenge'],
+  ];
+
+  for (const [pow, error] of cases) {
+    const res = await postJson(base, { csr: 'CSR', profile: 'space-1st-level', pow });
+    assert.equal(res.status, 400, `pow=${JSON.stringify(pow)}`);
+    assert.deepEqual(await res.json(), { error }, `pow=${JSON.stringify(pow)}`);
+  }
+  assert.equal(execState.calls.length, 0);
+  assert.deepEqual(await fs.readdir(tempDir), []);
+});
+
+test('rejects a nonce that does not satisfy the challenge difficulty', async () => {
+  const { clientRoot, tempDir } = await makeWorkspace();
+  const { base } = await startApp({ clientRoot, tempDir, powDifficulty: 8 });
+  const { body: challenge } = await getPowChallenge(base);
+
+  let badNonce;
+  for (let nonce = 0; ; nonce++) {
+    const text = String(nonce);
+    const digest = crypto.createHash('sha256')
+      .update(`${challenge.challenge}:${text}`, 'utf8')
+      .digest();
+    if (leadingZeroBits(digest) < challenge.difficulty) {
+      badNonce = text;
+      break;
+    }
+  }
+
+  const bad = await postJson(base, {
+    csr: 'CSR',
+    profile: 'space-1st-level',
+    pow: { challenge: challenge.challenge, nonce: badNonce },
+  });
+  assert.equal(bad.status, 400);
+  assert.deepEqual(await bad.json(), { error: 'invalid proof of work' });
+  assert.equal(execState.calls.length, 0);
+
+  // The unsolved challenge is still valid for the correct nonce.
+  const goodNonce = solvePow(challenge.challenge, challenge.difficulty);
+  const good = await postJson(base, {
+    csr: 'CSR',
+    profile: 'space-1st-level',
+    pow: { challenge: challenge.challenge, nonce: goodNonce },
+  });
+  assert.equal(good.status, 200);
+});
+
+test('consumes a solved challenge and rejects replays', async () => {
+  const { clientRoot, tempDir } = await makeWorkspace();
+  const { base } = await startApp({ clientRoot, tempDir });
+  const { body: challenge } = await getPowChallenge(base);
+  const pow = {
+    challenge: challenge.challenge,
+    nonce: solvePow(challenge.challenge, challenge.difficulty),
+  };
+
+  const first = await postJson(base, { csr: 'CSR', profile: 'space-1st-level', pow });
+  assert.equal(first.status, 200);
+  const callsAfterFirst = execState.calls.length;
+
+  const replay = await postJson(base, { csr: 'CSR', profile: 'space-1st-level', pow });
+  assert.equal(replay.status, 400);
+  assert.deepEqual(await replay.json(), { error: 'invalid or used pow challenge' });
+  assert.equal(execState.calls.length, callsAfterFirst);
+});
+
+test('rejects an expired proof-of-work challenge', async () => {
+  const { clientRoot, tempDir } = await makeWorkspace();
+  const { base } = await startApp({ clientRoot, tempDir, powTtlMs: 1 });
+  const { body: challenge } = await getPowChallenge(base);
+  const nonce = solvePow(challenge.challenge, challenge.difficulty);
+  await new Promise((resolve) => setTimeout(resolve, 25));
+
+  const res = await postJson(base, {
+    csr: 'CSR',
+    profile: 'space-1st-level',
+    pow: { challenge: challenge.challenge, nonce },
+  });
+  assert.equal(res.status, 400);
+  assert.deepEqual(await res.json(), { error: 'expired pow challenge' });
+  assert.equal(execState.calls.length, 0);
+});
+
+test('caps stored challenges by evicting the oldest', async () => {
+  const { clientRoot, tempDir } = await makeWorkspace();
+  const { base } = await startApp({ clientRoot, tempDir, maxPowChallenges: 2 });
+  const oldest = (await getPowChallenge(base)).body;
+  await getPowChallenge(base);
+  await getPowChallenge(base);
+
+  const res = await postJson(base, {
+    csr: 'CSR',
+    profile: 'space-1st-level',
+    pow: {
+      challenge: oldest.challenge,
+      nonce: solvePow(oldest.challenge, oldest.difficulty),
+    },
+  });
+  assert.equal(res.status, 400);
+  assert.deepEqual(await res.json(), { error: 'invalid or used pow challenge' });
+  assert.equal(execState.calls.length, 0);
+});
+
+// ---------------------------------------------------------------------------
 // Failure handling
 // ---------------------------------------------------------------------------
 
@@ -345,7 +556,7 @@ test('returns 500 when the CSR self-signature cannot be verified', async () => {
     return defaultExecImpl(command, args);
   };
 
-  const res = await postJson(base, { csr: 'CSR', profile: 'space-1st-level' });
+  const res = await postSigned(base, { csr: 'CSR', profile: 'space-1st-level' });
   assert.equal(res.status, 500);
   const body = await res.json();
   assert.equal(body.error, 'sign failed');
@@ -364,7 +575,7 @@ test('returns 500 when openssl cannot sign and still cleans up temp files', asyn
     return defaultExecImpl(command, args);
   };
 
-  const res = await postJson(base, { csr: 'CSR', profile: 'space-1st-level' });
+  const res = await postSigned(base, { csr: 'CSR', profile: 'space-1st-level' });
   assert.equal(res.status, 500);
   assert.match((await res.json()).detail, /CA key not readable/);
   assert.equal(await exists(path.join(tempDir, sha256('CSR'), 'request_temp.csr')), false);
@@ -381,7 +592,7 @@ test('returns 500 when the signed certificate cannot be read back', async () => 
     return defaultExecImpl(command, args);
   };
 
-  const res = await postJson(base, { csr: 'CSR', profile: 'space-1st-level' });
+  const res = await postSigned(base, { csr: 'CSR', profile: 'space-1st-level' });
   assert.equal(res.status, 500);
   assert.match((await res.json()).detail, /ENOENT/);
 });
@@ -391,7 +602,7 @@ test('returns 500 when the CA certificate is missing from the response chain', a
   await fs.rm(path.join(clientRoot, 'client-broker-inter.crt'));
   const { base } = await startApp({ clientRoot, tempDir });
 
-  const res = await postJson(base, { csr: 'CSR', profile: 'space-1st-level' });
+  const res = await postSigned(base, { csr: 'CSR', profile: 'space-1st-level' });
   assert.equal(res.status, 500);
   assert.match((await res.json()).detail, /client-broker-inter\.crt/);
 });
@@ -402,7 +613,7 @@ test('returns 500 when the per-request work dir cannot be created', async () => 
   await fs.writeFile(blocked, 'x', 'utf8');
   const { base } = await startApp({ clientRoot, tempDir: blocked });
 
-  const res = await postJson(base, { csr: 'CSR', profile: 'space-1st-level' });
+  const res = await postSigned(base, { csr: 'CSR', profile: 'space-1st-level' });
   assert.equal(res.status, 500);
   assert.equal((await res.json()).error, 'sign failed');
   assert.equal(execState.calls.length, 0);
@@ -413,7 +624,7 @@ test('keeps the CSR fingerprint inside the work dir (no path traversal)', async 
   const { base } = await startApp({ clientRoot, tempDir });
   const csr = '../../../../etc/passwd';
 
-  assert.equal((await postJson(base, { csr, profile: 'space-1st-level' })).status, 200);
+  assert.equal((await postSigned(base, { csr, profile: 'space-1st-level' })).status, 200);
 
   const runDir = path.join(tempDir, sha256(csr));
   assert.equal(path.dirname(runDir), tempDir);

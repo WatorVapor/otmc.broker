@@ -41,7 +41,7 @@ function openssl(args, options = {}) {
 }
 
 async function startServer() {
-  const app = createApp({ clientRoot, tempDir });
+  const app = createApp({ clientRoot, tempDir, powDifficulty: 8 });
   server = http.createServer(app);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -98,11 +98,42 @@ async function makeCsr(commonName) {
   return fs.readFile(csrPath, 'utf8');
 }
 
-function sign(csr) {
+function leadingZeroBits(buf) {
+  let bits = 0;
+  for (const byte of buf) {
+    if (byte === 0) {
+      bits += 8;
+      continue;
+    }
+    bits += Math.clz32(byte) - 24;
+    break;
+  }
+  return bits;
+}
+
+function solvePow(challenge, difficulty) {
+  for (let nonce = 0; ; nonce++) {
+    const nonceText = String(nonce);
+    const digest = crypto.createHash('sha256')
+      .update(`${challenge}:${nonceText}`, 'utf8')
+      .digest();
+    if (leadingZeroBits(digest) >= difficulty) return nonceText;
+  }
+}
+
+async function sign(csr) {
+  const challengeRes = await fetch(`${base}/pow/challenge`);
+  assert.equal(challengeRes.status, 200);
+  const challenge = await challengeRes.json();
+  const nonce = solvePow(challenge.challenge, challenge.difficulty);
   return fetch(`${base}/sign/client/space-1st-level`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ csr, profile: 'space-1st-level' }),
+    body: JSON.stringify({
+      csr,
+      profile: 'space-1st-level',
+      pow: { challenge: challenge.challenge, nonce },
+    }),
   });
 }
 

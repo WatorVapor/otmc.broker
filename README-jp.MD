@@ -291,6 +291,7 @@ Sec-WebSocket-Protocol: mqtt, auth.<base64url token>, cert-leaf.<base64url DER>,
 - `client_cert/client-broker-inter.{crt,key}` と `client-space-top.{ext,srl}` で署名します。
 - CSR に MQTT ACL OID `1.3.6.1.4.1.99999.1.1` が含まれる場合、ベース拡張ファイルからその OID を除去し、`openssl` に `-copy_extensions copy` を渡します。
 - サービス内部の実際のルートは `/sign/client/space-1st-level` です。
+- `GET /pow/challenge` はメモリ内に使い捨て・5 分有効の SHA-256 proof-of-work チャレンジを発行します（既定は先頭 18 ビットのゼロ、上限 10,000 件）。署名には `pow: { challenge, nonce }` が必要で、`SHA-256("<challenge>:<nonce>")` が少なくとも `difficulty` ビットの先頭ゼロを持つ必要があります。ブラウザ leader セットアップページは自動的に計算します。
 - リクエストごとの作業ディレクトリは CSR の SHA-256 で命名され、一時 CSR/証明書/拡張ファイルは後で削除されます。
 - `authenticateBearer` は現在 no-op で、`SIGN_TOKEN` は未使用のため、HTTP API に実際の認証はありません。
 

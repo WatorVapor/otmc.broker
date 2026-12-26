@@ -13,6 +13,26 @@ const exec = promisify(execFile);
 export const DEFAULT_CLIENT_ROOT = '/usr/local/etc/certs/client_cert';
 export const DEFAULT_TEMP_DIR = '/var/run/otmc';
 
+// Proof-of-work challenge settings. Clients must find a nonce such that
+// SHA-256("<challenge>:<nonce>") has at least `powDifficulty` leading zero bits.
+export const POW_ALGORITHM = 'sha256';
+export const DEFAULT_POW_DIFFICULTY = 18;
+export const DEFAULT_POW_TTL_MS = 5 * 60 * 1000;
+export const MAX_POW_CHALLENGES = 10000;
+
+function leadingZeroBits(buf) {
+  let bits = 0;
+  for (const byte of buf) {
+    if (byte === 0) {
+      bits += 8;
+      continue;
+    }
+    bits += Math.clz32(byte) - 24;
+    break;
+  }
+  return bits;
+}
+
 const MQTT_ACL_OID = '1.3.6.1.4.1.99999.1.1';
 // DER encoding of OID 1.3.6.1.4.1.99999.1.1 (tag + length + content).
 const MQTT_ACL_OID_DER = Buffer.from(
@@ -52,19 +72,109 @@ function authenticateBearer(req, res, next) {
  * @param {string} [options.clientRoot] directory holding the CA key/cert,
  *   serial file and extension file.
  * @param {string} [options.tempDir] working directory for per-request CSRs.
+ * @param {number} [options.powDifficulty] required leading zero bits for the
+ *   proof-of-work nonce.
+ * @param {number} [options.powTtlMs] lifetime of an issued PoW challenge.
+ * @param {number} [options.maxPowChallenges] cap on stored pending challenges.
  */
 export function createApp({
   clientRoot = DEFAULT_CLIENT_ROOT,
   tempDir = DEFAULT_TEMP_DIR,
+  powDifficulty = DEFAULT_POW_DIFFICULTY,
+  powTtlMs = DEFAULT_POW_TTL_MS,
+  maxPowChallenges = MAX_POW_CHALLENGES,
 } = {}) {
+  if (!Number.isInteger(powDifficulty) || powDifficulty < 1 || powDifficulty > 64) {
+    throw new Error('powDifficulty must be an integer between 1 and 64');
+  }
+  if (!Number.isFinite(powTtlMs) || powTtlMs <= 0) {
+    throw new Error('powTtlMs must be a positive number');
+  }
+  if (!Number.isInteger(maxPowChallenges) || maxPowChallenges < 1) {
+    throw new Error('maxPowChallenges must be a positive integer');
+  }
+
   const signKeyPath = path.join(clientRoot, 'client-broker-inter.key');
   const signCaPath = path.join(clientRoot, 'client-broker-inter.crt');
   const signSrlPath = path.join(clientRoot, 'client-space-top.srl');
   const signExtPath = path.join(clientRoot, 'client-space-top.ext');
 
+  const powChallenges = new Map();
+
+  function prunePowChallenges(now) {
+    for (const [key, record] of powChallenges) {
+      if (record.expiresAt <= now) powChallenges.delete(key);
+    }
+    // Map preserves insertion order, so the first keys are the oldest.
+    while (powChallenges.size >= maxPowChallenges) {
+      const oldest = powChallenges.keys().next().value;
+      if (oldest === undefined) break;
+      powChallenges.delete(oldest);
+    }
+  }
+
+  function consumePow(req, res) {
+    const pow = req.body?.pow;
+    if (!pow || typeof pow !== 'object' || Array.isArray(pow)) {
+      res.status(400).json({ error: 'pow is required' });
+      return false;
+    }
+
+    const { challenge, nonce } = pow;
+    if (typeof challenge !== 'string' || !/^[0-9a-f]{64}$/.test(challenge)) {
+      res.status(400).json({ error: 'invalid pow challenge' });
+      return false;
+    }
+    if (typeof nonce !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(nonce)) {
+      res.status(400).json({ error: 'invalid pow nonce' });
+      return false;
+    }
+
+    const record = powChallenges.get(challenge);
+    const now = Date.now();
+    if (!record) {
+      res.status(400).json({ error: 'invalid or used pow challenge' });
+      return false;
+    }
+    if (record.expiresAt <= now) {
+      powChallenges.delete(challenge);
+      res.status(400).json({ error: 'expired pow challenge' });
+      return false;
+    }
+
+    const digest = crypto
+      .createHash('sha256')
+      .update(`${challenge}:${nonce}`, 'utf8')
+      .digest();
+    if (leadingZeroBits(digest) < record.difficulty) {
+      res.status(400).json({ error: 'invalid proof of work' });
+      return false;
+    }
+
+    // A solved challenge is single-use so precomputed work cannot be replayed.
+    powChallenges.delete(challenge);
+    return true;
+  }
+
   const app = express();
 
   app.use(express.json({ limit: '64kb' }));
+
+  app.get('/pow/challenge', (req, res) => {
+    const now = Date.now();
+    prunePowChallenges(now);
+    const challenge = crypto.randomBytes(32).toString('hex');
+    const expiresAt = now + powTtlMs;
+    powChallenges.set(challenge, { difficulty: powDifficulty, expiresAt });
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      algorithm: POW_ALGORITHM,
+      challenge,
+      difficulty: powDifficulty,
+      expiresAt: new Date(expiresAt).toISOString(),
+      expiresIn: Math.floor(powTtlMs / 1000),
+    });
+  });
 
   app.post('/sign/client/space-1st-level', authenticateBearer, async (req, res) => {
     const { csr, profile } = req.body || {};
@@ -78,6 +188,8 @@ export function createApp({
     if (!matchProfile) {
       return res.status(400).json({ error: 'unknown profile' });
     }
+
+    if (!consumePow(req, res)) return;
 
     const csrSha256 = crypto.createHash('sha256').update(csr, 'utf8').digest('hex');
     console.log('csrSha256:=<', csrSha256, '>');

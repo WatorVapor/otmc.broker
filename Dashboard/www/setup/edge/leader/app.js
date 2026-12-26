@@ -296,6 +296,10 @@ const app = createApp({
 
     const remoteSignCmd = computed(() => {
       const t = currentType.value;
+      const powEndpoint = OTMC_SIGN_ENDPOINT.replace(
+        /\/sign\/client\/space-1st-level$/,
+        '/pow/challenge',
+      );
       const lines = [
         '# Space 1st-Level CA 由 OTMC 总服务器（client-broker-inter）签发：',
       ];
@@ -303,13 +307,29 @@ const app = createApp({
         lines.push(`# 服务端签发需使用 -copy_extensions copy 从 CSR 复制 -addext 扩展（含 MQTT ACL ${MQTT_ACL_OID}），无需 ${t.filePrefix}.ext`);
       }
       lines.push(
+        '# 先获取一次性工作量证明挑战，再反复计算 SHA-256(challenge + ":" + nonce) 直到满足前导零位要求（需要 python3 与 jq）',
+        `read -r POW_CHALLENGE POW_DIFFICULTY < <(curl -sS '${powEndpoint}' | jq -r '.challenge + " " + (.difficulty | tostring)')`,
+        "POW_NONCE=$(python3 - \"$POW_CHALLENGE\" \"$POW_DIFFICULTY\" <<'PY'",
+        'import hashlib, sys',
+        'challenge, difficulty = sys.argv[1], int(sys.argv[2])',
+        'nonce = 0',
+        'while True:',
+        '    text = str(nonce)',
+        '    digest = hashlib.sha256(f"{challenge}:{text}".encode()).digest()',
+        '    if int.from_bytes(digest, "big") >> (256 - difficulty) == 0:',
+        '        print(text)',
+        '        break',
+        '    nonce += 1',
+        'PY',
+        ')',
         '# 把上一步生成的 CSR 内容提交到签发接口，响应中的 certificate 字段写入 .crt',
         '',
         'curl -sS -X POST \\',
         "  -H 'Content-Type: application/json' \\",
         '  -H "Authorization: Bearer $OTMC_TOKEN" \\',
         `  --data "$(jq -Rs --arg profile space-1st-level \\`,
-        `    '{csr: ., profile: $profile, requestedDays: 36500, keyUsage: ["keyCertSign","cRLSign"], basicConstraints: {cA: true, pathLen: 2}}' \\`,
+        `    --arg challenge "$POW_CHALLENGE" --arg nonce "$POW_NONCE" \\`,
+        `    '{csr: ., profile: $profile, requestedDays: 36500, keyUsage: ["keyCertSign","cRLSign"], basicConstraints: {cA: true, pathLen: 2}, pow: {challenge: $challenge, nonce: $nonce}}' \\`,
         `    ${t.filePrefix}.csr)" \\`,
         `  ${OTMC_SIGN_ENDPOINT} \\`,
         `  | jq -r '.certificate' > ${t.filePrefix}.crt`,
@@ -377,7 +397,7 @@ const app = createApp({
           tag: '远端签发',
           tagColor: 'orange',
           cmd: remoteSignCmd.value,
-          tip: '接口需要有效的 OTMC Token；返回的 certificate 字段即由 client-broker-inter 签发的 1 级 CA 证书。',
+          tip: '接口需要有效的 OTMC Token 与工作量证明（PoW）；返回的 certificate 字段即由 client-broker-inter 签发的 1 级 CA 证书。',
         });
       } else {
         if (!t.useAddext) {

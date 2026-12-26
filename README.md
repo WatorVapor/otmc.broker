@@ -433,6 +433,11 @@ proxies `/api/v1/space/*` to it after stripping `/api/v1/space`.
 - If the CSR contains MQTT ACL OID `1.3.6.1.4.1.99999.1.1`, it strips that OID
   from the base extension file and passes `-copy_extensions copy` to `openssl`.
 - The real route inside the service is `/sign/client/space-1st-level`.
+- `GET /pow/challenge` issues an in-memory, single-use, 5-minute SHA-256
+  proof-of-work challenge (default 18 leading zero bits; cap 10,000). Signing
+  requires `pow: { challenge, nonce }` with
+  `SHA-256("<challenge>:<nonce>")` having at least `difficulty` leading zero
+  bits; the browser leader setup page solves this automatically.
 - Per-request work directories are named by the CSR SHA-256 and temporary
   CSR/cert/ext files are removed afterward.
 - `authenticateBearer` is currently a no-op and `SIGN_TOKEN` is unused, so the

@@ -60,9 +60,12 @@ npm run dev             # 古いソケットを削除してから server.mjs を
 | `/setup/` | ロール選択 |
 | `/setup/browser/leader/`、`/setup/browser/follower/` | ブラウザ leader/follower セットアップ |
 | `/setup/edge/leader/`、`/setup/edge/follower/` | エッジ leader/follower セットアップ |
+| `GET /api/v1/space/pow/challenge` | 使い捨ての proof-of-work チャレンジを発行 |
 | `POST /api/v1/space/sign/client/space-1st-level` | Space 1次レベル CSR に署名 |
 
 nginx は公開ルートをサービスの実際のルート `/sign/client/space-1st-level` にマッピングする。存在するプロファイルは `space-1st-level` のみであり、CSR の CN は `^OTMC-Client_Intermediate_4_Space_1st_level_Cert$` に一致する必要がある。署名には `client_cert/client-broker-inter.{crt,key}` と `client-space-top.{ext,srl}` を使用する。
+
+署名ルートは悪意ある登録を抑止するため Bitcoin 風の proof of work で保護される。`GET /api/v1/space/pow/challenge` は `{ algorithm, challenge, difficulty, expiresAt, expiresIn }` を返し、`algorithm` は `sha256`、`difficulty` の既定値は先頭 18 ビットのゼロ、有効期限は 5 分。署名リクエストには `pow: { challenge, nonce }` が必要で、`"<challenge>:<nonce>"` の SHA-256 が少なくとも `difficulty` ビットの先頭ゼロを持つ必要がある。解かれたチャレンジは一度だけ使用可能。未解決のチャレンジはメモリに保持され、上限 10,000 件、サービス再起動でリセットされる。`www/setup/browser/leader/` は CSR を POST する前にチャレンジを取得して計算する。
 
 `authenticateBearer` は現在 no-op であり、`SIGN_TOKEN` は未使用のため、HTTP API には実認証がない。ローカル nginx 以外に公開しないこと。
 
@@ -77,7 +80,7 @@ nginx は公開ルートをサービスの実際のルート `/sign/client/space
 
   トークンには DER チェーン（リーフ、2次レベル CA、1次レベル CA）、タイムスタンプ、クライアント ID、ECDSA P-384/SHA-384 署名が含まれる。接続ごとに `<clientId>|<timestamp>` を再署名する。IndexedDB からの読み取りは leader ストアを優先し、follower ストアにフォールバックする。
 
-- `www/setup/browser/leader/` は CSR を `POST /api/v1/space/sign/client/space-1st-level` に POST する。他のセットアップページはローカルで鍵と CSR を生成する。follower ページはリーフとチェーンを IndexedDB にインポートできる。
+- `www/setup/browser/leader/` は proof-of-work チャレンジを解いてから CSR を `POST /api/v1/space/sign/client/space-1st-level` に POST する。他のセットアップページはローカルで鍵と CSR を生成する。follower ページはリーフとチェーンを IndexedDB にインポートできる。
 
 IndexedDB データベース：`omtc-mtls-keystore`（綴りに注意）。ストア：`browser_leader_cert_and_keys`、`browser_follower_cert_and_keys`。キー：`client-space-top`、`client-space-inter`、`client-space-leaf`。
 

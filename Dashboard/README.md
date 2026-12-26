@@ -73,6 +73,7 @@ is host `/dev/shm/otmc-dashboard/space.api.sock`.
 | `/setup/` | Role selection |
 | `/setup/browser/leader/`, `/setup/browser/follower/` | Browser leader/follower setup |
 | `/setup/edge/leader/`, `/setup/edge/follower/` | Edge leader/follower setup |
+| `GET /api/v1/space/pow/challenge` | Issue a one-time proof-of-work challenge |
 | `POST /api/v1/space/sign/client/space-1st-level` | Sign a Space 1st-level CSR |
 
 nginx maps the public route to the service's real route
@@ -80,6 +81,17 @@ nginx maps the public route to the service's real route
 CSR CN must match `^OTMC-Client_Intermediate_4_Space_1st_level_Cert$`. Signing
 uses `client_cert/client-broker-inter.{crt,key}` with
 `client-space-top.{ext,srl}`.
+
+The signing route is protected by a Bitcoin-style proof of work to deter
+malicious or automated registration. `GET /api/v1/space/pow/challenge` returns
+`{ algorithm, challenge, difficulty, expiresAt, expiresIn }` with `algorithm`
+set to `sha256`, 18 leading zero bits of `difficulty` by default, and a
+5-minute TTL. The signing request must carry
+`pow: { challenge, nonce }` such that SHA-256 of
+`"<challenge>:<nonce>"` has at least `difficulty` leading zero bits. A solved
+challenge is consumed once; unsolved challenges live in memory, are capped at
+10,000 entries, and reset on service restart. `www/setup/browser/leader/`
+fetches and solves the challenge before POSTing the CSR.
 
 `authenticateBearer` is currently a no-op and `SIGN_TOKEN` is unused, so the
 HTTP API has no real authentication. Do not expose it beyond the local nginx.
@@ -101,7 +113,8 @@ HTTP API has no real authentication. Do not expose it beyond the local nginx.
   store and falls back to the follower store.
 
 - `www/setup/browser/leader/` posts CSRs to
-  `POST /api/v1/space/sign/client/space-1st-level`. The other setup pages
+  `POST /api/v1/space/sign/client/space-1st-level`, solving the proof-of-work
+  challenge first. The other setup pages
   generate keys and CSRs locally; follower pages can import a leaf and chain
   into IndexedDB.
 
