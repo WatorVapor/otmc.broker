@@ -2,9 +2,6 @@
 
 OTMC MQTT 5 ブローカーのデプロイ: HAProxy と内部 TLS nginx の背後にある Node.js ブローカーで、サービスディスカバリ用に 3 ノードの Valkey クラスタを使用します。別のダッシュボードスタックがクライアント証明書を発行し、ブラウザ UI を提供します。
 
-> **このドキュメントの状態**
-> この README は、`docker-compose.yml`、ダッシュボードの compose ファイル、および `run.x.bash` ヘルパーが実際に起動するスタックを説明しています。以前の README は、計画中の Envoy/QUIC + C++26 Raft アーキテクチャを説明していましたが、その設計はどの compose ファイルからも起動されず、現在のデータパスには実装されていません。古い図は git 履歴で参照できます。
-
 ## アーキテクチャ
 
 ### データパス
@@ -282,9 +279,6 @@ cmake --build build -j
 
 ハードコードされたバックエンドリスト、固定の `your-secret-token` チェック、`:8080` リスナーを持つ WebSocket-to-MQTT ブリッジのプロトタイプです。`.mjs` ファイル内で CommonJS の `require` を使用し、`package.json` がないため、コミットされたままでは実行できません。両方の問題を修正せずに compose に組み込まないでください。
 
-### Envoy/QUIC + Raft 設計
-
-以前の README は Envoy/QUIC イングレス、PROXY プロトコル、C++26 ブローカー、Raft ベースのクロスノード同期を説明していました。そのアーキテクチャは依然として設計目標にすぎません。Envoy、C++ ブローカー、Raft サービスを起動する compose ファイルはなく、本番データパスは HAProxy -> nginx -> Node.js ブローカー -> ローカル購読者のままです。
 
 ## ライセンス
 

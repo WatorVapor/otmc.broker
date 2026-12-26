@@ -4,12 +4,6 @@ OTMC MQTT 5 broker deployment: a Node.js broker behind HAProxy and an internal
 TLS nginx, with a three-node Valkey cluster for service discovery. A separate
 dashboard stack issues client certificates and serves a browser UI.
 
-> **Status of this document**
-> This README describes the stack that `docker-compose.yml`, the dashboard
-> compose file, and the `run.x.bash` helpers actually run. The previous README
-> described a planned Envoy/QUIC + C++26 Raft architecture; that design is not
-> started by any compose file and is not implemented in the current data path.
-> The old diagrams remain available in git history.
 
 ## Architecture
 

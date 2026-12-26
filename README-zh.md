@@ -2,8 +2,6 @@
 
 OTMC MQTT 5 broker 部署：一个运行在 HAProxy 和内部 TLS nginx 之后的 Node.js broker，并使用三节点 Valkey 集群进行服务发现。另一个 dashboard 栈负责签发客户端证书并提供浏览器 UI。
 
-> **本文档状态**
-> 本 README 描述的是 `docker-compose.yml`、dashboard compose 文件以及 `run.x.bash` 辅助脚本实际运行的栈。旧版 README 描述的是计划中的 Envoy/QUIC + C++26 Raft 架构；该设计没有被任何 compose 文件启动，也未在当前数据路径中实现。旧图仍可在 git 历史中查看。
 
 ## 架构
 
@@ -281,10 +279,6 @@ cmake --build build -j
 ### `ProxyWSS`
 
 一个原型 WebSocket-to-MQTT 桥接，带有硬编码后端列表、固定的 `your-secret-token` 检查和 `:8080` 监听器。它在 `.mjs` 文件中使用 CommonJS `require`，并且没有 `package.json`，因此按提交状态不可运行。在修复这两个问题之前，不要将其接入 compose。
-
-### Envoy/QUIC + Raft 设计
-
-旧版 README 记录了 Envoy/QUIC 入口、PROXY protocol、C++26 broker 以及基于 Raft 的跨节点同步。该架构仍然只是设计目标：没有 compose 文件启动 Envoy、C++ broker 或 Raft 服务，生产数据路径仍然是 HAProxy -> nginx -> Node.js broker -> 本地订阅者。
 
 ## 许可证
 
