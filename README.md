@@ -1,9 +1,10 @@
 # otmc.broker
 
 OTMC MQTT 5 broker deployment: a Node.js broker behind HAProxy and an internal
-TLS nginx, with a three-node Valkey cluster for service discovery. A separate
-dashboard stack issues client certificates and serves a browser UI.
-
+TLS nginx, with a three-node Valkey cluster for service discovery and
+cross-broker pub/sub. A separate dashboard stack issues client certificates and
+serves a browser UI, and `WebSocket_Gate` bridges browser MQTT-over-WebSocket
+clients to the broker backends.
 
 ## Architecture
 
@@ -16,21 +17,24 @@ flowchart TD
     H -->|Lua DHT routing<br/>cert-hash distance| NA[Nginx Inner :18883<br/>TLS + mTLS]
     H -->|Lua DHT routing<br/>cert-hash distance| NB[Nginx Inner :18883<br/>TLS + mTLS]
 
-    C2[Client WebSocket<br/>Certificate chain] -->|MQTT 5 WSS | WSS[ WebSocket Gate]
-
-    WSS -->|Nodejs DHT routing<br/>cert-hash distance| NA[Nginx Inner :18883<br/>TLS + mTLS]
-    WSS -->|Nodejs DHT routing<br/>cert-hash distance| NB[Nginx Inner :18883<br/>TLS + mTLS]
+    C2[Browser WebSocket<br/>auth token + cert protocols] -->|WSS :11443| WG[WebSocket Gate nginx]
+    WG -->|UDS websocket.mqtt.sock| WSB[WebSocketToBroker]
+    WSB -->|Node.js DHT routing<br/>cert-hash distance| NA
+    WSB -->|Node.js DHT routing<br/>cert-hash distance| NB
 
     NA -->|UDS /var/run/otmc/mqtt.sock| BA[Node.js Broker A]
     NB -->|UDS /var/run/otmc/mqtt.sock| BB[Node.js Broker B]
 
-    BA -.->|QoS 0 forward<br/>same process only| SA[Local subscribers]
-    BB -.->|QoS 0 forward<br/>same process only| SB[Local subscribers]
+    BA -.->|QoS 0 local delivery| SA[Local subscribers]
+    BB -.->|QoS 0 local delivery| SB[Local subscribers]
 
-    BA <-->|advertise endpoint| V[(Valkey cluster<br/>3 nodes, TLS 1.3)]
-    BB <--> V
+    BA <-->|endpoint advertisement + pub/sub| V[(Valkey cluster<br/>3 nodes, TLS 1.3)]
+    BB <-->|endpoint advertisement + pub/sub| V
     V -->|endpoints| D[dynamic-backend]
     D -->|write cfg + HUP| H
+
+    DB[Browser UI<br/>Dashboard/www] -->|HTTPS/HTTP3 :10443| DN[Dashboard nginx]
+    DN -->|/api/v1/space/*| SS[SpaceService<br/>space.api.sock]
 ```
 
 Core services use `network_mode: host`, so the ports above are host ports, not
@@ -40,28 +44,28 @@ published container ports.
 
 | Path | Role | Status |
 | --- | --- | --- |
-| `Nodejs_Broker/` | Real MQTT 5 server; parses `mqtt-packet` packets directly | Active |
+| `Nodejs_Broker/` | Real MQTT 5 server; parses `mqtt-packet` packets directly, certchain AUTH, ACL, UNSUBSCRIBE, cross-broker pub/sub | Active |
 | `HAProxy_Gate/` | Public mTLS ingress on `:8883`, certificate-hash routing, backend reload | Active |
 | `Nginx_Inner/` | Internal TLS endpoint on `:18883` to the broker UDS | Active |
 | `ValKey-Cluster/` | Three host-specific Valkey deployments for discovery and pub/sub | Active |
 | `Dashboard/` | Static browser UI on `:10443` plus the OpenSSL signing API | Active |
+| `WebSocket_Gate/` | WebSocket-to-MQTT bridge with token/certificate verification and cert-hash backend selection | Active |
 | `CXX_Broker/` | C++26/`async_mqtt` prototype | Prototype, not in compose |
-| `WebSocket_Gate/` | WebSocket-to-MQTT bridge prototype | Active |
-| `OutTest/client_mtls/` | End-to-end reference MQTT client | Reference |
-| `test/client_mtls/` | End-to-end reference MQTT client | Reference deprecated |
+| `OutTest/client_mtls/` | End-to-end reference/test MQTT clients | Reference |
+| `test/client_mtls/` | Older end-to-end reference MQTT client | Reference, deprecated |
 
 ## Repository layout
 
 ```text
-Nodejs_Broker/                 MQTT 5 broker process and UDS listener
+Nodejs_Broker/                 MQTT 5 broker process, UDS listener, pub/sub bridge
 HAProxy_Gate/                  HAProxy config, Lua routing, dynamic backend sync
 Nginx_Inner/                   TLS stream proxy to the broker UDS
 ValKey-Cluster/                Per-host Valkey TLS cluster deployments
 Dashboard/                     nginx + static www + SpaceService
-test/client_mtls/              mTLS MQTT reference client
-OutTest/client_mtls            mTLS MQTT test client from internet
+WebSocket_Gate/                WebSocket bridge + nginx gate
+OutTest/client_mtls/           mTLS MQTT reference/test clients
+test/client_mtls/              Older mTLS MQTT reference client
 CXX_Broker/                    C++26 prototype
-WebSocket_Gate/                WebSocket bridge prototype
 docker-compose.yml             Core ingress stack
 AGENTS.md                      Operational notes for coding agents
 ```
@@ -77,7 +81,11 @@ and has an ignored `package-lock.json`.
 - Certificates at `/opt/otmc-deploy/otmc.secret/broker/` on the host. They are
   mounted into containers at `/usr/local/etc/certs/`.
 - Reachable Valkey cluster nodes. `Nodejs_Broker/index.mjs` connects to Valkey
-  before it starts listening; without the cluster the broker exits.
+  and subscribes to the cross-broker channels before it starts listening;
+  without the cluster the broker exits.
+- A `tailscale0` interface with a global IPv6 address on the broker host.
+  `Nodejs_Broker/config.mjs` derives `config.mqtt.host` from it; if the
+  interface is missing the advertised host is `undefined`.
 - Node.js is usually not installed on the host. Use the `run.x.bash` helpers,
   which start a `node:26` container with the required mounts.
 
@@ -88,11 +96,9 @@ docker compose up -d --build --no-deps haproxy nginx-inner
 ```
 
 Use `--no-deps`. `haproxy` declares `depends_on: mqtt-broker-nodejs`, and the
-committed `mqtt-broker-nodejs` service only mounts `Nodejs_Broker/`,
-`valkey-cluster`, and `/dev/shm/otmc`; it does not mount the client or internal
-certificate directories, so it exits immediately.
-
-Do not run a bare `docker compose up -d`. It also starts the broken
+committed `mqtt-broker-nodejs` service runs `node ./index.mjs` without running
+`npm install`, so on a clean checkout it exits because `node_modules` is
+missing. Do not run a bare `docker compose up -d`: it also starts the broken
 `mqtt-broker-nodejs`, `haproxy-syncbackend`, and the stale `valkey` service.
 
 ### 2. Start the broker
@@ -106,7 +112,8 @@ node index.mjs
 
 The helper mounts all four certificate directories and `/dev/shm/otmc`.
 `index.mjs` listens on `/var/run/otmc/mqtt.sock` (host:
-`/dev/shm/otmc/mqtt.sock`).
+`/dev/shm/otmc/mqtt.sock`), advertises the endpoint in Valkey, and subscribes
+to the cross-broker pub/sub channels.
 
 ### 3. Start dynamic backend discovery
 
@@ -132,9 +139,13 @@ socket or CLI and therefore cannot reload HAProxy.
 docker compose -f Dashboard/docker-compose.yml up -d
 ```
 
-nginx serves `Dashboard/www` over HTTPS and HTTP/3 on `:10443`. It does not
-start `SpaceService`; start that separately because it needs read-write access
-to the client certificate directory:
+The compose stack defines `dash-nginx` and `dash-space` (SpaceService). nginx
+serves `Dashboard/www` over HTTPS and HTTP/3 on `:10443` and proxies
+`/api/v1/space/*` to `space.api.sock`. `dash-space` runs `node ./server.mjs`
+without running `npm install`, so on a clean checkout it exits if
+`node_modules` is missing. It also mounts `client_cert` read-only, so signing
+can fail if `openssl` needs to create or update the CA serial file. For
+signing, the helper is recommended because it mounts `client_cert` read-write:
 
 ```bash
 cd Dashboard/SpaceService
@@ -143,20 +154,44 @@ npm install        # first run only
 npm run dev
 ```
 
-The helper mounts `client_cert` read-write because
-`openssl x509 -CAcreateserial` writes the CA serial file there.
+The helper also mounts `/dev/shm/otmc-dashboard` at `/var/run/otmc`.
+
+### 5. Start WebSocket_Gate (optional)
+
+```bash
+docker compose -f WebSocket_Gate/docker-compose.yml up -d
+```
+
+This starts `websocket-to-broker` and `websocket-nginx-gate`. The nginx gate
+listens on `:11443` (TLS, HTTP/2) and proxies WebSocket upgrades to
+`/var/run/otmc/websocket.mqtt.sock`. `websocket-to-broker` reads
+`HAProxy_Gate/backends` read-only at startup, so restart it after
+`dynamic-backend` adds a new backend. For an interactive shell:
+
+```bash
+cd WebSocket_Gate/WebSocketToBroker
+./run.x.bash
+npm install
+node server.mjs
+```
 
 ### Validation commands
 
-Both compose files parse:
+All compose files parse:
 
 ```bash
 docker compose config -q
 docker compose -f Dashboard/docker-compose.yml config -q
+docker compose -f WebSocket_Gate/docker-compose.yml config -q
 ```
 
-There is no lint, typecheck, CI, or automated test suite. Every `npm test`
-script intentionally exits 1.
+`Nodejs_Broker`, `HAProxy_Gate/dynamic-backend`, and
+`Dashboard/SpaceService` have `node:test` suites. Run them inside `node:26`
+with `./run.test.bash` or `npm test` in the package directory. They use
+`--experimental-test-module-mocks` and mock certificates, Valkey, HAProxy,
+sockets, and `openssl` (SpaceService also has a real-`openssl` end-to-end case
+that is skipped when `openssl` is unavailable). The other packages' `npm test`
+scripts intentionally exit 1. There is no lint, typecheck, or CI.
 
 ## Authentication
 
@@ -184,21 +219,31 @@ authentication:
    ```
 
 4. The broker treats the first PEM in `cert` as the leaf, rebuilds the chain
-   root-first, requires a trusted self-signed root, verifies each link and each
-   signature, and rejects timestamps more than one minute from now.
-5. `keyAddress` is Base58 of SHA-256 over the signer certificate's SPKI DER.
-   Only the keys that actually signed a challenge are treated as the signer.
+   root-first using the configured trusted root and intermediate bundle,
+   requires a trusted self-signed root, verifies expiry and each link, and
+   requires the last certificate to be the supplied leaf.
+5. For each challenge, the broker checks that `challenge` matches the pending
+   value for that client, that the timestamp is within one minute of now, and
+   that the signature verifies over the exact
+   `JSON.stringify({challenge,timeStamp})` bytes. `keyAddress` is Base58 of
+   SHA-256 over the signer certificate's SPKI DER. Only keys that actually
+   signed a challenge are treated as signers.
 
-`test/client_mtls/index.js` is the reference client. It hardcodes
-`mqtt-broker-local10001.wator.xyz:8883` and reads
+`OutTest/client_mtls/index.js` and `follower.js` are the current reference/test
+clients. `index.js` hardcodes `mqtts://mqtt-edge.wator.xyz:8883` and reads
+`./server_cert/server-root.crt`, `./client_cert/client.space.chain.ca.crt`, and
+`./client_cert/client-space-leaf.key`; `follower.js` reads the checked-in
+`client-follower-leaf.{crt,key}` and `server-root.crt`. Use
+`OutTest/client_mtls/tc-lua_client_certs.bash` to run them with the host
+certificate directories mounted. `test/client_mtls/index.js` is the older
+reference client; it hardcodes `mqtt-broker-local10001.wator.xyz:8883` and reads
 `./client_cert/{client.space.chain.crt,client-space-leaf.key}` plus
-`./server_cert/server-root.crt`. Use `test/client_mtls/tc-lua_client_certs.bash`
-to run it with the host certificate directories mounted.
+`./server_cert/server-root.crt`.
 
 ### ACLs
 
-The broker builds the ACL from `pubKeyHash.slice(-3)` over the root-first
-chain, so only the three deepest certificates contribute. Topics are
+The broker builds the runtime ACL from `pubKeyHash.slice(-3)` over the
+root-first chain, so only the three deepest certificates contribute. Topics are
 cumulative:
 
 ```text
@@ -217,6 +262,14 @@ cumulative:
 Typical topics are therefore based on Base58 public-key hashes, for example
 `<space-hash>/<room-hash>/#`, not on certificate subject names.
 
+The setup pages also embed an MQTT ACL rule template as certificate extension
+OID `1.3.6.1.4.1.99999.1.1` (UTF8 JSON) in the Space 1st-Level CA certificate.
+`Dashboard/SpaceService` detects that OID in a CSR, strips the same OID from the
+base extension file, and signs with `-copy_extensions copy` so the CSR
+extension is copied into the issued certificate. The broker's current runtime
+ACL is still derived from the certificate-chain hashes above; it does not read
+this extension yet.
+
 ## Routing and service discovery
 
 - `HAProxy_Gate/haproxy.cfg` terminates client mTLS on `:::8883` and runs
@@ -234,12 +287,48 @@ Typical topics are therefore based on Base58 public-key hashes, for example
 - HAProxy backend files are the source of truth. Backends added through the
   runtime API (`socat ... add backend/server`) are lost on the next reload.
 
-### Delivery is local to one broker process
+### WebSocket_Gate routing
 
-`client_session.mjs` forwards publishes only to the `ClientCollector` and
-`ClientTopic` maps in that process. HAProxy routes a connection by certificate
-chain, not by topic. Clients that land on different broker processes do not see
-each other's messages, and different nodes do not synchronize subscriptions.
+`WebSocket_Gate` implements the browser `Sec-WebSocket-Protocol` authentication
+format used by `Dashboard/www`:
+
+```text
+Sec-WebSocket-Protocol: mqtt, auth.<base64url token>, cert-leaf.<base64url DER>, cert-ca2.<base64url DER>, cert-ca1.<base64url DER>
+```
+
+- `CertAuth.mjs` parses `auth.<base64url(json)>` and `cert-<label>.<base64url(der)>`
+  subprotocols. The token contains `alg: ECDSA-P384-SHA384`, `ts`, `cid`,
+  `payload` (`<cid>|<ts>`), `sig`, and the DER chain.
+- It rebuilds the chain to a trusted anchor from
+  `client_cert/client-root.crt` and `client_cert/ca_inter_bundle.crt`, checks
+  certificate validity and links, verifies the ECDSA P-384/SHA-384 signature
+  over `payload`, and rejects timestamps more than five minutes from now.
+- `calculateMqttBackendId()` hashes the SPKI DER of the top non-self-signed
+  intermediate certificate with SHA-256 and Base58-encodes it.
+- `MqttBackEnd.mjs` reads all `mqtt_backend_*.cfg` files from
+  `/usr/local/etc/haproxy/backends` at startup and selects the backend with the
+  smallest XOR distance over the first eight decoded Base58 bytes.
+- `MqttProxy.mjs` opens a TCP/TLS connection to the selected backend's first
+  `server` entry and relays raw WebSocket binary frames in both directions.
+
+### Cross-broker delivery
+
+`Nodejs_Broker` now uses Valkey pub/sub to fan out messages across broker
+processes:
+
+- On a successful publish, `client_session.mjs` forwards to local subscribers
+  and publishes an envelope to `otmc:broker:message:forward` containing the
+  topic, base64 payload, QoS, retain/dup flags, and source `nodeId`.
+- Every broker subscribes to that channel. A broker ignores its own `nodeId`
+  echo and delivers the message to its local subscribers at QoS 0 using
+  `ClientTopic`/`ClientCollector`.
+- Subscribe, unsubscribe, and disconnect events are published to
+  `otmc:broker:subscription:update`. Brokers maintain a `remoteSubscriptions`
+  registry (with wildcard matching helpers) for inspection and future targeted
+  routing; delivery currently broadcasts every message to all brokers and each
+  broker filters locally.
+- The broker still has no retained messages, persistence, wills, or offline
+  sessions. Forwarded publishes are always QoS 0.
 
 ## Valkey
 
@@ -252,13 +341,15 @@ Create the cluster once with the `valkey-cli --cluster create` command in
 `cluster-announce-hostname` must match its directory/domain. Nodes serve TLS
 only on `6379` (`port 0`), TLS 1.3 with client certificates.
 
-Keys and channels used by the broker:
+Keys and channels used by the broker and dynamic-backend:
 
 | Key / channel | Purpose | TTL / refresh |
 | --- | --- | --- |
-| `otmc:broker:store:endpoints` | List of advertised broker endpoints | 24 h / 100 s |
+| `otmc:broker:store:endpoints` | List of advertised broker endpoints, deduplicated by `host:port` | 24 h / 100 s |
 | `otmc:broker:store:endpoint:<nodeId>` | Per-node endpoint details and client count | 60 s / 10 s |
-| `otmc:broker:endpoint:update` | Pub/sub notification consumed by `dynamic-backend` | on each refresh |
+| `otmc:broker:endpoint:update` | Pub/sub notification consumed by `dynamic-backend` | on each 10 s refresh |
+| `otmc:broker:subscription:update` | Pub/sub subscription/unsubscription/disconnect events | on each event |
+| `otmc:broker:message:forward` | Pub/sub cross-broker message fan-out | on each publish |
 
 The root compose `valkey` service is stale: its bind source
 `./valkey/valkey.conf` is a directory, so it cannot start as configured.
@@ -270,19 +361,29 @@ The root compose `valkey` service is stale: its bind source
   On the host these come from `/opt/otmc-deploy/otmc.secret/broker/...`.
 - Dashboard nginx also needs `/watorvapor/ecdsa-cert/certbot/etc` for
   `wator.xyz`.
-- `Nodejs_Broker/config.mjs` hardcodes the public IPv6 address, Valkey DNS
-  names, and TLS options (including `rejectUnauthorized: false`). There are no
+- `Nodejs_Broker/config.mjs` derives `config.mqtt.host` from the global IPv6
+  address of `tailscale0` (via `os.networkInterfaces()`), uses port `18883`,
+  and hardcodes the Valkey DNS names and TLS options (including
+  `insecure: true` / `rejectUnauthorized: false`). It defines both a
+  Glide-style `config.valkey` (currently unused by `redis_config.mjs`) and the
+  node-redis `config.redis` cluster config that is actually used. There are no
   environment-variable overrides.
 - `HAProxy_Gate/dynamic-backend/config.mjs` hardcodes the same Valkey hosts/TLS
   plus HAProxy's admin socket and backend path.
+- `WebSocket_Gate/WebSocketToBroker` hardcodes `/usr/local/etc/certs/client_cert`
+  trust anchors, `/usr/local/etc/haproxy/backends`, and the UDS
+  `/var/run/otmc/websocket.mqtt.sock`. `OTMC_DUMP_CERTS=1` enables verbose
+  certificate dumps.
+- `Dashboard/SpaceService` hardcodes `/usr/local/etc/certs/client_cert` and
+  `/var/run/otmc`; `SIGN_TOKEN` is unused.
 - The `config.mqtt` address is what other nodes dial on `:18883`, so it must be
   reachable from the other nodes.
 
 ## Dashboard
 
-### Static UI (`dashboard/www`)
+### Static UI (`Dashboard/www`)
 
-`dashboard/www` is the deployed UI and the source of truth. It is served
+`Dashboard/www` is the deployed UI and the source of truth. It is served
 directly by nginx; there is no Vite build step. Pages are hand-written
 standalone HTML using Vue and Ant Design Vue from a CDN:
 
@@ -292,25 +393,33 @@ standalone HTML using Vue and Ant Design Vue from a CDN:
 - `www/setup/edge/{leader,follower}/index.html`
 
 `www/setup/browser/leader/` posts CSRs to
-`POST /api/v1/space/sign/client/space-1st-level`. The other setup pages
-generate keys and CSRs locally, and the follower pages can import a leaf and
-chain into IndexedDB.
+`POST /api/v1/space/sign/client/space-1st-level`. It generates keys and CSRs
+in the browser, including the MQTT ACL extension for the Space 1st-Level CA.
+The edge leader pages generate `openssl` commands using `-addext` and
+`-copy_extensions copy`. The other setup pages generate keys and CSRs locally,
+and the follower pages can import a leaf and chain into IndexedDB.
 
-The main dashboard connects to `wss://mqtt-browser.wator.xyz:8084/mqtt` by
-default. Before connecting, it reads three certificates and a non-exportable
-leaf key from IndexedDB and adds a base64url token in the WebSocket subprotocol
-list:
+The main dashboard connects to `wss://mqtt-browser.wator.xyz/mqtt` by default.
+Before connecting, it reads three certificates and a non-exportable leaf key
+from IndexedDB (leader store first, then follower store) and adds these
+subprotocols:
 
 ```text
-Sec-WebSocket-Protocol: mqtt, auth.<base64url token>
+Sec-WebSocket-Protocol: mqtt, auth.<base64url token>, cert-leaf.<base64url DER>, cert-ca2.<base64url DER>, cert-ca1.<base64url DER>
 ```
 
-The token contains the certificate chain, a timestamp, the client ID, and an
-ECDSA P-384/SHA-384 signature. **No WebSocket gateway implementing this token
-is present in this repository.** `ProxyWSS/` is a different, simpler prototype
-(see below); it listens on `:8080` and does not parse this token format.
+The token is JSON with `v`, `alg: ECDSA-P384-SHA384`, `ts`, `cid`, `payload`
+(`<cid>|<ts>`), `sig` (base64url raw ECDSA signature), and `chain` (DER
+certificates leaf → 2nd-level CA → 1st-level CA). Each connect re-signs
+`<clientId>|<timestamp>`. The dashboard also handles the broker's MQTT 5
+`certchain` AUTH challenge by signing `JSON.stringify({challenge,timeStamp})`
+with the leaf key.
 
-### Signing API (`dashboard/SpaceService`)
+`WebSocket_Gate` implements this token format and routes the connection to the
+selected broker backend. Its nginx gate listens on `:11443`; the default
+dashboard URL has no port and relies on external DNS/reverse-proxy mapping.
+
+### Signing API (`Dashboard/SpaceService`)
 
 `SpaceService/server.mjs` listens on `/var/run/otmc/space.api.sock`; in the
 dashboard helper this is host `/dev/shm/otmc-dashboard`. Dashboard nginx
@@ -321,7 +430,11 @@ proxies `/api/v1/space/*` to it after stripping `/api/v1/space`.
   `^OTMC-Client_Intermediate_4_Space_1st_level_Cert$`.
 - It signs with `client_cert/client-broker-inter.{crt,key}` and
   `client-space-top.{ext,srl}`.
+- If the CSR contains MQTT ACL OID `1.3.6.1.4.1.99999.1.1`, it strips that OID
+  from the base extension file and passes `-copy_extensions copy` to `openssl`.
 - The real route inside the service is `/sign/client/space-1st-level`.
+- Per-request work directories are named by the CSR SHA-256 and temporary
+  CSR/cert/ext files are removed afterward.
 - `authenticateBearer` is currently a no-op and `SIGN_TOKEN` is unused, so the
   HTTP API has no real authentication.
 
@@ -329,18 +442,28 @@ proxies `/api/v1/space/*` to it after stripping `/api/v1/space`.
 
 Broker process:
 
-- No retained messages, persistence, wills, offline sessions, or
-  `UNSUBSCRIBE` handling.
+- No retained messages, persistence, wills, or offline sessions. `UNSUBSCRIBE`
+  is supported and returns `UNSUBACK` reason codes `0x00` (success) or `0x11`
+  (no subscription existed).
 - Forwarded publishes always go out at QoS 0. QoS 2 is incomplete: `PUBREC` is
   sent, but `PUBREL`/`PUBCOMP` are never handled.
-- `ClientSession.delete()` dereferences `internal.acl`, which only exists after
-  a successful `AUTH`. A client that disconnects or fails `AUTH` can throw from
-  the socket close handler and take the process down.
+- `handleAuth()` checks `challengeHash.length === 0` on a `Set`, so an empty
+  verified-challenge set is not rejected. The tests lock this current behavior.
+- `ClientSession` creates its parser without `protocolVersion: 5`, so a
+  standalone AUTH packet can be rejected by `mqtt-packet`; CONNECT still parses.
 - `ClientTopic.getSubscriptions()` returns only exact-topic subscribers when an
   exact subscription exists, so wildcard subscribers miss messages in that
-  case. Overlapping wildcard patterns can also deliver duplicates.
+  case. Overlapping wildcard patterns can deliver duplicates, and a shorter
+  literal subscription is treated as a prefix match. Cross-broker delivery uses
+  the same method.
 - `ClientAcl`, `ClientTopic`, and `ClientCollector` store state in module-level
   maps. Separate instances share it.
+- `ClientSession.delete()` catches cleanup errors and logs them, so a failed
+  cleanup no longer throws out of the socket close handler.
+- `RedisConfig.getConfig()` is a placeholder, and the periodic endpoint refresh
+  timers are not cleared on shutdown.
+- Cross-broker delivery broadcasts every message to all brokers; the
+  `remoteSubscriptions` registry is not used for targeted routing.
 
 HAProxy:
 
@@ -354,14 +477,45 @@ HAProxy:
   Never commit them; keep only `empty.cfg`.
 - The `haproxy-syncbackend` compose service cannot reload HAProxy because it has
   no Docker socket or CLI.
+- `backend_redis.mjs` and `pubsub_redis.mjs` each create their own Valkey
+  cluster connection and both subscribe to `otmc:broker:endpoint:update`, so
+  endpoint refreshes are processed twice.
+
+WebSocket_Gate:
+
+- Backend cfg files are read once at module import; restart the bridge after
+  `dynamic-backend` adds a backend.
+- The missing-subprotocol branch in `ClientSession.mjs` calls an undefined `cb`
+  instead of `done`.
+- `server.mjs` contains an unused `isValidToken()` check for
+  `your-secret-token`; real authentication is the `auth.`/`cert-*` subprotocol
+  verification.
+- The package name is `otmc-dashboard-space-servicee` (copy/paste typo shared
+  with `Dashboard/SpaceService`), and its `npm test` script exits 1.
+
+Dashboard / SpaceService:
+
+- The compose `dash-space` service mounts `client_cert` read-only; signing can
+  fail if `openssl` needs to write the CA serial file. Use the helper for
+  signing.
+- `authenticateBearer` is a no-op and `SIGN_TOKEN` is unused; do not expose the
+  signing API beyond the local nginx.
+- `npm run dev` deletes the socket before starting; a crash can leave a stale
+  socket until the next start.
+- The nginx container needs `/watorvapor/ecdsa-cert/certbot/etc` on the host.
+- `Dashboard/www` is committed and served directly; there is no build step.
 
 Tests:
 
 - `Nodejs_Broker/test/index.mjs` is only a UDS smoke test. It connects to
   `mqtt+unix:///var/run/otmc/mqtt.sock` without the `certchain` AUTH exchange,
   so it never reaches a successful CONNACK.
-- The test directories have their own `package.json`; run `npm install` there
-  before running the scripts.
+- The manual smoke/reference clients under `Nodejs_Broker/test`,
+  `test/client_mtls`, and `OutTest/client_mtls` have their own `package.json`;
+  run `npm install` there before running them.
+- `Nodejs_Broker/test/README.md`, `HAProxy_Gate/dynamic-backend/test/README.md`,
+  and `Dashboard/SpaceService/test/README.md` document the mocked modules and
+  behavior locked in by the tests.
 
 ## Prototypes and planned work
 
@@ -380,13 +534,6 @@ The binary listens on hardcoded `/dev/shm/mqtt/async_mqtt_broker.sock`.
 `main()` takes no arguments, so the `--socket` flag in `entrypoint.bash` is
 ignored. Root `build/` is an ignored CMake/FetchContent tree; do not treat it as
 repository source.
-
-### `WebSocket_Gate`
-
-A prototype WebSocket-to-MQTT bridge with a hardcoded backend list, a fixed
-`your-secret-token` check, and a `:8080` listener. It uses CommonJS `require`
-inside a `.mjs` file and has no `package.json`, so it is not runnable as
-committed. Do not wire it into compose without fixing both issues.
 
 ## License
 
