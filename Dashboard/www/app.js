@@ -539,12 +539,11 @@
                 const signPreviewPayload = ref('');
 
                 /* =========================================================
-                 * 签名有效期 + 自动重连调度
+                 * 自动重连调度
+                 * 服务端会在时间窗内拒绝重放的认证令牌，因此每次连接都必须重新签名。
                  * ========================================================= */
-                const TOKEN_MAX_AGE_MS = 4 * 60 * 1000;
                 const RECONNECT_DELAY_MS = 4000;
 
-                let cachedProtocols = null;
                 let lastSignAt = 0;
                 let reconnectTimer = null;
                 let manualClose = false;
@@ -688,7 +687,7 @@
                         lastProtocolBytes.value = totalBytes;
 
                         lastSignAt = Date.now();
-                        addLog('info', `签名完成于 ${dayjs(lastSignAt).format('HH:mm:ss')}（有效期 3 分钟）`);
+                        addLog('info', `签名完成于 ${dayjs(lastSignAt).format('HH:mm:ss')}（每次连接/重连都会重新签名）`);
 
                         addLog('info', `已用叶子私钥签名并附加证书链（${auth.chainLength} 张，token 约 ${auth.tokenBytes} 字节）`);
                         if (certProtocols.length) {
@@ -896,24 +895,12 @@
 
                     const { url: wsUrl, secure } = buildWsEndpoint();
 
-                    const tokenAge = lastSignAt ? Date.now() - lastSignAt : Infinity;
-                    const tokenFresh = cachedProtocols && tokenAge <= TOKEN_MAX_AGE_MS;
+                    addLog('info', lastSignAt
+                        ? '重新生成签名（服务端拒绝重放旧令牌）'
+                        : '首次连接：生成签名');
+                    const protocols = await buildWsProtocols();
 
-                    let protocols;
-                    if (tokenFresh) {
-                        protocols = cachedProtocols;
-                        addLog('info', `复用 ${Math.round(tokenAge / 1000)} 秒前的签名（未超过 180 秒，无需重签）`);
-                    } else {
-                        if (lastSignAt) {
-                            addLog('info', `签名已过期（${Math.round(tokenAge / 1000)} 秒 > 180 秒），重新签名`);
-                        } else {
-                            addLog('info', '首次连接：生成签名');
-                        }
-                        protocols = await buildWsProtocols();
-                        cachedProtocols = protocols;
-
-                        if (manualClose) { connecting.value = false; return; }
-                    }
+                    if (manualClose) { connecting.value = false; return; }
 
                     /* ★ 无条件加载客户端证书链：
                      *   - 用于订阅/发布 Topic 前缀（top/inter/leaf）
@@ -1019,7 +1006,7 @@
                         if (manualClose) {
                             connecting.value = false;
                         } else {
-                            addLog('info', `${RECONNECT_DELAY_MS / 1000} 秒后自动重连（超 3 分钟将重新签名）…`);
+                            addLog('info', `${RECONNECT_DELAY_MS / 1000} 秒后自动重连（将重新签名）…`);
                             scheduleReconnect();
                         }
                     });

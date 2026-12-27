@@ -4,7 +4,7 @@ import bs58 from 'bs58';
 import { ClientCollector } from './client_collect.mjs';
 
 
-const MAX_TIME_DIFF_MS = 1 * 60 * 1000; // 1 minute in milliseconds
+const MAX_TIME_DIFF_MS = 5 * 60 * 1000; // 5 minutes in milliseconds
 
 class ClientCertificate {
   constructor(clientCert,clientId) {
