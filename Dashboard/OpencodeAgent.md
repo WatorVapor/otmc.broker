@@ -18,3 +18,10 @@ opencode run Dashboard/SpaceService 加入防止恶意注册功能，每次请�
 opencode run Dashboard/SpaceService 创建一个openapi的文档，记述/sign/client/space-1st-level和 /pow/challenge 的rest API接口，方便其他语言的客户端调用
 ```
 
+```bash
+opencode run Dashboard/SpaceService /sign/client/space-1st-level和 /pow/challenge 的rest API接口 测试代码，需要用curl命令测试，curl命令需要从这里进行https://otmc-dashboard.wator.xyz/，新建一个文件夹Dashboard/SpaceService/test，里面放一个test.sh文件，里面写curl命令测试/sign/client/space-1st-level和 /pow/challenge 的rest API接口
+```
+
+```bash
+opencode run Dashboard/SpaceService /sign/client/space-1st-level和 /pow/challenge 的rest API接口 测试代码，需要用python，API部署到https://otmc-dashboard.wator.xyz/，新建一个文件夹Dashboard/SpaceService/test，里面放一个test-space.py文件，里面写python代码测试/sign/client/space-1st-level和 /pow/challenge 的rest API接口，要用pytest 模块，这个测试代码需要用docker-compose.yml文件里面的python:3.11-slim-bullseye镜像来运行，测试代码里面需要用requests模块来发送请求，测试代码里面需要用pytest模块来断言返回结果是否正确
+```

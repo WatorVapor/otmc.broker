@@ -6,7 +6,7 @@ OTMC 的独立 dashboard 栈。它通过 HTTPS/HTTP3 提供静态的安装/监�
 
 ```text
 dashboard/
-├── docker-compose.yml        # 仅 nginx
+├── docker-compose.yml        # nginx + SpaceService
 ├── nginx/
 │   ├── nginx.conf
 │   └── conf.d/default.conf   # :10443 TLS/QUIC + /api/v1/space 代理
@@ -26,7 +26,7 @@ dashboard/
 
 ## 快速开始
 
-### 1. 启动 nginx
+### 1. 启动栈
 
 ```bash
 docker compose -f dashboard/docker-compose.yml up -d
@@ -37,9 +37,9 @@ nginx 监听 `:10443`（TLS、HTTP/2、HTTP/3/QUIC）并提供 `www/`。它还�
 
 TLS 证书从 `/watorvapor/ecdsa-cert/certbot/etc` 挂载到 `/etc/cert`；compose 文件期望 `/etc/cert/live/wator.xyz/{fullchain,privkey}.pem`。
 
-Compose **仅**启动 nginx。它不会启动 SpaceService。
+Compose 会同时启动 `dash-nginx` 和 `dash-space`。两者共享挂载在 `/var/run/otmc` 的 `otmc-dashboard` tmpfs 卷，因此 nginx 可以访问 SpaceService 创建的 `/var/run/otmc/space.api.sock`。`client_cert` 目录以读写方式挂载，因为签名会更新 CA serial 并可能生成临时扩展文件。SpaceService 启动时若缺少 `node_modules/express` 会安装 npm 依赖。
 
-### 2. 启动 SpaceService
+### 2. 使用辅助脚本运行 SpaceService（可选）
 
 `server.mjs` 对证书和 socket 使用绝对路径，其签名调用需要 `client_cert` 目录可写（它可以创建 CA serial）。使用辅助脚本，它会在 `node:26` 上挂载证书目录和 `/dev/shm/otmc-dashboard`：
 
@@ -50,7 +50,7 @@ npm install             # 首次运行；使用 npm install，而不是 npm ci
 npm run dev             # 删除旧 socket，然后运行 server.mjs
 ```
 
-服务在辅助容器内监听 `/var/run/otmc/space.api.sock`，即主机上的 `/dev/shm/otmc-dashboard/space.api.sock`。
+服务在辅助容器内监听 `/var/run/otmc/space.api.sock`，即主机上的 `/dev/shm/otmc-dashboard/space.api.sock`。除非只有一个进程持有 socket，否则不要与 Compose 的 `dash-space` 同时运行。
 
 ## HTTP 接口
 
@@ -101,7 +101,8 @@ IndexedDB 数据库：`omtc-mtls-keystore`（注意拼写）。存储：`browser
 
 ## 已知陷阱
 
-- Compose 栈不会启动 SpaceService；没有辅助脚本时，API 路由返回 502/bad gateway，因为 `space.api.sock` 不存在。
+- `dash-nginx` 和 `dash-space` 都必须挂载 `otmc-dashboard` 卷；否则 nginx 看不到 `space.api.sock`，API 路由返回 502/bad gateway。
+- compose 栈占用主机端口 `10443`；启动 `dash-nginx` 前先停止其他占用该端口的服务。
 - `npm run dev` 在启动前删除 socket。如果进程死亡，socket 可能保持陈旧状态直到下次启动。
 - 辅助脚本打开交互式 shell 并挂载 `$(pwd)`；请从 `dashboard/SpaceService` 运行它。
 - nginx 容器需要主机上存在 `/watorvapor/ecdsa-cert/certbot/etc`，否则 TLS 加载失败。

@@ -9,7 +9,7 @@ part of the root broker stack and does not share its sockets: the broker uses
 
 ```text
 dashboard/
-├── docker-compose.yml        # nginx only
+├── docker-compose.yml        # nginx + SpaceService
 ├── nginx/
 │   ├── nginx.conf
 │   └── conf.d/default.conf   # :10443 TLS/QUIC + /api/v1/space proxy
@@ -31,7 +31,7 @@ and nothing is generated into `www/`.
 
 ## Quick start
 
-### 1. Start nginx
+### 1. Start the stack
 
 ```bash
 docker compose -f dashboard/docker-compose.yml up -d
@@ -46,9 +46,14 @@ literal host port.
 The TLS certificate is mounted from `/watorvapor/ecdsa-cert/certbot/etc` at
 `/etc/cert`; the compose file expects `/etc/cert/live/wator.xyz/{fullchain,privkey}.pem`.
 
-Compose starts **only** nginx. It does not start SpaceService.
+Compose starts both `dash-nginx` and `dash-space`. They share the
+`otmc-dashboard` tmpfs volume at `/var/run/otmc`, so nginx can reach
+`/var/run/otmc/space.api.sock` created by SpaceService. The `client_cert`
+directory is mounted read-write because signing updates the CA serial and may
+create temporary extension files. SpaceService installs its npm dependencies
+on startup if `node_modules/express` is missing.
 
-### 2. Start SpaceService
+### 2. Run SpaceService with the helper instead (optional)
 
 `server.mjs` uses absolute paths for certificates and the socket, and its
 signing call needs the `client_cert` directory writable (it can create the CA
@@ -63,7 +68,8 @@ npm run dev             # removes the old socket, then runs server.mjs
 ```
 
 The service listens on `/var/run/otmc/space.api.sock` inside the helper, which
-is host `/dev/shm/otmc-dashboard/space.api.sock`.
+is host `/dev/shm/otmc-dashboard/space.api.sock`. Do not run this helper at the
+same time as Compose's `dash-space` unless only one process owns the socket.
 
 ## HTTP surface
 
@@ -150,8 +156,11 @@ There are no environment-variable overrides apart from the unused
 
 ## Known traps
 
-- The compose stack does not start SpaceService; without the helper, the API
-  route returns 502/bad gateway because `space.api.sock` does not exist.
+- Both `dash-nginx` and `dash-space` must mount the `otmc-dashboard` volume;
+  without it the API route returns 502/bad gateway because
+  `space.api.sock` is not visible in nginx.
+- The compose stack binds host port `10443`; stop any other service using that
+  port before starting `dash-nginx`.
 - `npm run dev` deletes the socket before starting. If the process dies, the
   socket may remain stale until the next start.
 - The helper opens an interactive shell and mounts `$(pwd)`; run it from

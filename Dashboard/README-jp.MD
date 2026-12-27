@@ -6,7 +6,7 @@ OTMC 用の独立したダッシュボードスタック。HTTPS/HTTP3 経由で
 
 ```text
 dashboard/
-├── docker-compose.yml        # nginx のみ
+├── docker-compose.yml        # nginx + SpaceService
 ├── nginx/
 │   ├── nginx.conf
 │   └── conf.d/default.conf   # :10443 TLS/QUIC + /api/v1/space プロキシ
@@ -26,7 +26,7 @@ dashboard/
 
 ## クイックスタート
 
-### 1. nginx を起動
+### 1. スタックを起動
 
 ```bash
 docker compose -f dashboard/docker-compose.yml up -d
@@ -37,9 +37,9 @@ nginx は `:10443`（TLS、HTTP/2、HTTP/3/QUIC）でリッスンし、`www/` �
 
 TLS 証明書は `/watorvapor/ecdsa-cert/certbot/etc` から `/etc/cert` にマウントされる。compose ファイルは `/etc/cert/live/wator.xyz/{fullchain,privkey}.pem` を想定している。
 
-Compose は **nginx のみ** を起動する。SpaceService は起動しない。
+Compose は `dash-nginx` と `dash-space` の両方を起動する。両者は `/var/run/otmc` にマウントされる `otmc-dashboard` tmpfs ボリュームを共有するため、nginx から SpaceService が作成する `/var/run/otmc/space.api.sock` に到達できる。`client_cert` ディレクトリは書き込み可能でマウントされる。署名が CA serial を更新し一時拡張ファイルを作成する可能性があるためである。SpaceService は起動時に `node_modules/express` がなければ npm 依存をインストールする。
 
-### 2. SpaceService を起動
+### 2. ヘルパーで SpaceService を起動（任意）
 
 `server.mjs` は証明書とソケットに絶対パスを使用し、その署名呼び出しには `client_cert` ディレクトリが書き込み可能である必要がある（CA serial を作成できる）。`node:26` 上で証明書ディレクトリと `/dev/shm/otmc-dashboard` をマウントするヘルパーを使用する：
 
@@ -50,7 +50,7 @@ npm install             # 初回実行。npm ci ではなく npm install を使�
 npm run dev             # 古いソケットを削除してから server.mjs を実行
 ```
 
-サービスはヘルパー内で `/var/run/otmc/space.api.sock` をリッスンする。これはホスト上の `/dev/shm/otmc-dashboard/space.api.sock` に相当する。
+サービスはヘルパー内で `/var/run/otmc/space.api.sock` をリッスンする。これはホスト上の `/dev/shm/otmc-dashboard/space.api.sock` に相当する。Compose の `dash-space` と同時に実行する場合は、ソケットを所有するプロセスが 1 つだけになるようにすること。
 
 ## HTTP サーフェス
 
@@ -101,7 +101,8 @@ IndexedDB データベース：`omtc-mtls-keystore`（綴りに注意）。ス�
 
 ## 既知の落とし穴
 
-- compose スタックは SpaceService を起動しない。ヘルパーなしでは `space.api.sock` が存在しないため、API ルートは 502/bad gateway を返す。
+- `dash-nginx` と `dash-space` の両方が `otmc-dashboard` ボリュームをマウントする必要がある。nginx が `space.api.sock` を見られず、API ルートが 502/bad gateway を返すため。
+- compose スタックはホストポート `10443` を使用する。`dash-nginx` を起動する前にそのポートを使う他のサービスを停止すること。
 - `npm run dev` は起動前にソケットを削除する。プロセスが死亡すると、次回起動までソケットが古いまま残る可能性がある。
 - ヘルパーは対話型シェルを開き、`$(pwd)` をマウントする。`dashboard/SpaceService` から実行すること。
 - nginx コンテナはホスト上に `/watorvapor/ecdsa-cert/certbot/etc` が存在する必要があり、そうでなければ TLS の読み込みに失敗する。
