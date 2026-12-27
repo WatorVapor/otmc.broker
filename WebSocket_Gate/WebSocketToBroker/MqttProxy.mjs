@@ -35,11 +35,37 @@ const connections = new Map();
 // ============================================================
 // 2. 后端 TCP/TLS 连接参数
 // ============================================================
-function buildTlsOptions(server) {
+const BASE58_ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+
+function base58Encode(buf) {
+  let zeros = 0;
+  while (zeros < buf.length && buf[zeros] === 0) zeros++;
+
+  let value = 0n;
+  for (const byte of buf) value = (value << 8n) | BigInt(byte);
+
+  let out = '';
+  while (value > 0n) {
+    out = BASE58_ALPHABET[Number(value % 58n)] + out;
+    value /= 58n;
+  }
+  return BASE58_ALPHABET[0].repeat(zeros) + out;
+}
+
+// 与 Nodejs_Broker/redis_config.mjs 的 nodeId 计算保持一致：
+// internal-server 证书 SPKI PEM 的 SHA-256 Base58。
+function nodeIdFromCertificate(cert) {
+  if (!cert || !cert.raw) throw new Error('peer certificate missing raw DER');
+  const x509 = new crypto.X509Certificate(cert.raw);
+  const spkiPem = x509.publicKey.export({ type: 'spki', format: 'pem' });
+  return base58Encode(crypto.createHash('sha256').update(spkiPem).digest());
+}
+
+function buildTlsOptions(server, expectedNodeId) {
   const verifyMode = typeof server.verify === 'string'
     ? server.verify.toLowerCase()
     : '';
-  // 默认按严格模式校验证书链和主机名；只有显式 `verify none` 才关闭。
+  // 默认按严格模式校验证书链；只有显式 `verify none` 才关闭。
   const rejectUnauthorized = verifyMode !== 'none';
 
   const opts = {
@@ -62,23 +88,41 @@ function buildTlsOptions(server) {
     Object.assign(opts, server.options);
   }
 
-  // HAProxy 的 sni 参数映射为 TLS servername，用于主机名校验。
-  if (!opts.servername && typeof opts.sni === 'string' && opts.sni) {
-    opts.servername = opts.sni;
+  // HAProxy 的 sni 参数映射为 TLS servername。
+  const sni = server.sni ?? server.options?.sni;
+  if (!opts.servername && typeof sni === 'string' && sni) {
+    opts.servername = sni;
   }
 
   if (verifyMode === 'none') {
     opts.rejectUnauthorized = false;                // 仅显式配置时关闭（不推荐）
+    delete opts.checkServerIdentity;
   } else {
-    opts.rejectUnauthorized = true;                 // 链校验 + 主机名校验都生效
-    delete opts.checkServerIdentity;                // 不允许覆盖默认主机名校验
+    opts.rejectUnauthorized = true;                 // CA 链校验始终生效
+    // 后端地址是动态 Tailscale IPv6，而 internal-server 证书 SAN 固定为
+    // localhost / *.wator.xyz / 127.0.0.1，不能按连接地址校验主机名。
+    // 改用后端 nodeId（证书 SPKI PEM 的 SHA-256 Base58）校验对端身份。
+    opts.checkServerIdentity = (host, cert) => {
+      if (!expectedNodeId) return tls.checkServerIdentity(host, cert);
+      try {
+        const actualNodeId = nodeIdFromCertificate(cert);
+        if (actualNodeId !== expectedNodeId) {
+          return new Error(
+            `certificate nodeId mismatch: expected ${expectedNodeId}, got ${actualNodeId}`
+          );
+        }
+        return undefined;
+      } catch (err) {
+        return new Error(`unable to verify backend certificate identity: ${err.message}`);
+      }
+    };
   }
 
   return opts;
 }
 
-function openBackendSocket(server) {
-  if (server.ssl) return tls.connect(buildTlsOptions(server));
+function openBackendSocket(server, expectedNodeId) {
+  if (server.ssl) return tls.connect(buildTlsOptions(server, expectedNodeId));
   return net.connect({ host: server.host, port: server.port });
 }
 
@@ -103,9 +147,14 @@ function createNewConnection(backendId, ws) {
     `${server.ssl ? 'tls' : 'tcp'}://${server.host}:${server.port}`
   );
 
+  const expectedNodeId = backend.nodeId
+    ?? (typeof backend.name === 'string'
+      ? backend.name.replace(/^mqtt_backend_/, '')
+      : undefined);
+
   let socket;
   try {
-    socket = openBackendSocket(server);
+    socket = openBackendSocket(server, expectedNodeId);
   } catch (e) {
     console.error('[MqttProxy] openBackendSocket failed:', e.message);
     return null;
@@ -193,4 +242,4 @@ function destoryWorld() {
   for (const id of [...connections.keys()]) releaseConnection(id);
 }
 
-export { buildTlsOptions, createNewConnection, releaseConnection, relayMessageToBackend, destoryWorld };
+export { buildTlsOptions, nodeIdFromCertificate, createNewConnection, releaseConnection, relayMessageToBackend, destoryWorld };

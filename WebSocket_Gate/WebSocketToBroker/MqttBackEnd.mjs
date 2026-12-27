@@ -129,6 +129,7 @@ const readMqttBackendConfig = () => {
             continue;
         }
         const backendAddress = parsed.name.replace(/^mqtt_backend_/, '');
+        parsed.nodeId = backendAddress;
         backends[backendAddress] = parsed;
     }
     for (const address of Object.keys(backends)) {
