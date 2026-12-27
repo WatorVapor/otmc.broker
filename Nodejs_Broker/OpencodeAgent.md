@@ -16,3 +16,8 @@ opencode run Nodejs_Broker代码里面，跨 Broker 同步订阅关系和消息�
 ```bash
 opencode run Nodejs_Broker代码里面，修改Node Broker AUTH 空集合绕过
 ```
+
+```bash
+opencode run 修改WebSocket `cb` 未定义 + 未验证证书链选 backend + 重放/TLS 校验
+```
+

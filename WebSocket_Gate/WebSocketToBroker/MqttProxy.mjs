@@ -36,13 +36,16 @@ const connections = new Map();
 // 2. 后端 TCP/TLS 连接参数
 // ============================================================
 function buildTlsOptions(server) {
+  const verifyMode = typeof server.verify === 'string'
+    ? server.verify.toLowerCase()
+    : '';
+  // 默认按严格模式校验证书链和主机名；只有显式 `verify none` 才关闭。
+  const rejectUnauthorized = verifyMode !== 'none';
+
   const opts = {
     host: server.host,                // IPv6 字符串直接给，不要拼 URL
     port: server.port,
-    rejectUnauthorized: server.verify === 'required',
-    // 注意：如果 host 是 IP 而证书 CN/SAN 是域名，
-    // 需在 server.options 里显式指定 servername，例如：
-    //   options: { servername: 'broker.internal' }
+    rejectUnauthorized,
   };
 
   if (server.caFile) opts.ca = fs.readFileSync(server.caFile);
@@ -59,14 +62,16 @@ function buildTlsOptions(server) {
     Object.assign(opts, server.options);
   }
 
-  // ★ 方案 B：链校验保留，仅跳过主机名（IP/SAN）校验
-  //   适用场景：Tailscale / 私有网段，网络层身份已确认，
-  //   但 broker 证书 SAN 是 127.0.0.1 或别的名字，与连接地址不一致。
-  if (server.verify === 'required') {
-    opts.rejectUnauthorized = true;                 // 链校验继续生效
-    opts.checkServerIdentity = () => undefined;     // 只跳过主机名比对
-  } else if (server.verify === 'none') {
-    opts.rejectUnauthorized = false;                // 全部关闭（不推荐）
+  // HAProxy 的 sni 参数映射为 TLS servername，用于主机名校验。
+  if (!opts.servername && typeof opts.sni === 'string' && opts.sni) {
+    opts.servername = opts.sni;
+  }
+
+  if (verifyMode === 'none') {
+    opts.rejectUnauthorized = false;                // 仅显式配置时关闭（不推荐）
+  } else {
+    opts.rejectUnauthorized = true;                 // 链校验 + 主机名校验都生效
+    delete opts.checkServerIdentity;                // 不允许覆盖默认主机名校验
   }
 
   return opts;
@@ -188,4 +193,4 @@ function destoryWorld() {
   for (const id of [...connections.keys()]) releaseConnection(id);
 }
 
-export { createNewConnection, releaseConnection, relayMessageToBackend, destoryWorld };
+export { buildTlsOptions, createNewConnection, releaseConnection, relayMessageToBackend, destoryWorld };

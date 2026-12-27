@@ -6,6 +6,42 @@ import { X509Certificate, verify, createHash } from 'node:crypto';
 const AUTH_MAX_SKEW_MS = 5 * 60_000;
 const MAX_CHAIN_DEPTH = 16;
 
+// 已通过校验的认证令牌在有效时间窗内只能使用一次，防止签名/时间戳重放。
+const REPLAY_CACHE = new Map();
+const REPLAY_CACHE_MAX = 10_000;
+
+function pruneReplayCache(now) {
+    for (const [key, expiresAt] of REPLAY_CACHE) {
+        if (expiresAt <= now) REPLAY_CACHE.delete(key);
+    }
+}
+
+function consumeReplayNonce(leafRaw, payload, signature, tsMs, now) {
+    const key = createHash('sha256')
+        .update(leafRaw)
+        .update('\0')
+        .update(payload)
+        .update('\0')
+        .update(signature)
+        .digest('hex');
+
+    pruneReplayCache(now);
+    if (REPLAY_CACHE.has(key)) return false;
+
+    if (REPLAY_CACHE.size >= REPLAY_CACHE_MAX) {
+        // Map 保持插入顺序，淘汰最旧的条目的 10%，避免内存无限增长。
+        let toRemove = Math.ceil(REPLAY_CACHE_MAX / 10);
+        for (const oldestKey of REPLAY_CACHE.keys()) {
+            if (toRemove-- <= 0) break;
+            REPLAY_CACHE.delete(oldestKey);
+        }
+    }
+
+    // 令牌可被接受的最晚时刻为 max(now, tsMs) + skew；之后无需再记住。
+    REPLAY_CACHE.set(key, Math.max(now, tsMs) + AUTH_MAX_SKEW_MS);
+    return true;
+}
+
 // 环境变量：OTMC_DUMP_CERTS=1 时才打印每张证书的完整 PEM
 const DUMP_CERTS = process.env.OTMC_DUMP_CERTS === '1';
 
@@ -149,18 +185,18 @@ function buildChainToTrustAnchor(leaf, providedIntermediates, trustedCerts) {
 // ============================================================
 // 5. 证书链 + 签名校验
 // ============================================================
-function verifyMqttAuth(auth, certChain) {
-    if (!auth || typeof auth !== 'object') return false;
+function verifyMqttAuthChain(auth, certChain) {
+    if (!auth || typeof auth !== 'object') return null;
     if (!Array.isArray(certChain) || certChain.length === 0) {
         console.warn('[CertAuth] empty certChain');
-        return false;
+        return null;
     }
-    if (!Array.isArray(auth.chain) || auth.chain.length === 0) return false;
-    if (typeof auth.payload !== 'string' || typeof auth.sig !== 'string') return false;
+    if (!Array.isArray(auth.chain) || auth.chain.length === 0) return null;
+    if (typeof auth.payload !== 'string' || typeof auth.sig !== 'string') return null;
 
     if (auth.alg !== 'ECDSA-P384-SHA384') {
         console.warn('[WS] unsupported alg:', auth.alg);
-        return false;
+        return null;
     }
 
     // 兼容两种 ts
@@ -175,21 +211,21 @@ function verifyMqttAuth(auth, certChain) {
         tsStr = auth.ts;
         if (Number.isNaN(tsMs)) {
             console.warn('[CertAuth] auth.ts missing/invalid:', auth.ts);
-            return false;
+            return null;
         }
     } else {
         console.warn('[CertAuth] auth.ts missing/invalid:', auth.ts);
-        return false;
+        return null;
     }
 
     if (Math.abs(Date.now() - tsMs) > AUTH_MAX_SKEW_MS) {
         console.warn(`[CertAuth] auth.ts out of window: ${tsStr}`);
-        return false;
+        return null;
     }
 
     if (typeof auth.cid !== 'string' || auth.payload !== `${auth.cid}|${tsStr}`) {
         console.warn('[CertAuth] auth payload does not match cid|ts');
-        return false;
+        return null;
     }
 
     // --- 解析 leaf ---
@@ -198,7 +234,7 @@ function verifyMqttAuth(auth, certChain) {
         leaf = new X509Certificate(toPem(certChain[0]));
     } catch (err) {
         console.warn('[CertAuth] invalid leaf cert:', err.message);
-        return false;
+        return null;
     }
 
     // --- 解析客户端提供的中间证书 ---
@@ -215,7 +251,7 @@ function verifyMqttAuth(auth, certChain) {
     const fullChain = buildChainToTrustAnchor(leaf, provided, TRUSTED_CERTS);
     if (!fullChain) {
         console.warn('[CertAuth] unable to build chain to a trusted anchor');
-        return false;
+        return null;
     }
     console.log(
         '[CertAuth] chain rebuilt:',
@@ -229,7 +265,7 @@ function verifyMqttAuth(auth, certChain) {
         const to = new Date(cert.validTo).getTime();
         if (!(from <= now && now <= to)) {
             console.warn('[CertAuth] cert expired/not-yet-valid:', cert.subject);
-            return false;
+            return null;
         }
     }
 
@@ -240,11 +276,11 @@ function verifyMqttAuth(auth, certChain) {
         try {
             if (!child.checkIssued(parent) || !child.verify(parent.publicKey)) {
                 console.warn(`[CertAuth] chain signature check failed: [${i}] <- [${i + 1}]`);
-                return false;
+                return null;
             }
         } catch (err) {
             console.warn(`[CertAuth] chain verify error at ${i}:`, err.message);
-            return false;
+            return null;
         }
     }
 
@@ -279,7 +315,12 @@ function verifyMqttAuth(auth, certChain) {
             `[CertAuth] payload signature invalid (signature length=${signature.length}B, ` +
             `tried ieee-p1363 and der)`
         );
-        return false;
+        return null;
+    }
+
+    if (!consumeReplayNonce(leaf.raw, verifyData, signature, tsMs, Date.now())) {
+        console.warn('[CertAuth] replayed auth token rejected');
+        return null;
     }
 
     console.log(
@@ -287,7 +328,11 @@ function verifyMqttAuth(auth, certChain) {
         leaf.subject.replace(/\n/g, ', '),
         usedEncoding
     );
-    return true;
+    return fullChain;
+}
+
+function verifyMqttAuth(auth, certChain) {
+    return verifyMqttAuthChain(auth, certChain) !== null;
 }
 
 // Base64URL → Buffer（兼容无填充 / 带填充 / 标准 base64）
@@ -408,19 +453,24 @@ function base58Encode(buf) {
     return out;
 }
 
-// 从后往前找第一张"非自签"的证书（跳过根），即最上级中间证书
+function certToX509(cert) {
+    if (cert instanceof X509Certificate) return cert;
+    if (Buffer.isBuffer(cert) || cert instanceof Uint8Array) {
+        return new X509Certificate(Buffer.from(cert));
+    }
+    return new X509Certificate(b64urlToBuffer(cert));
+}
+
+function isTrustedCert(cert) {
+    return TRUSTED_CERTS.some((t) => t.raw.equals(cert.raw));
+}
+
+// 从后往前找第一张"非自签"的证书（跳过根和信任锚），即最上级中间证书
 function pickTopIntermediate(certChain) {
     for (let i = certChain.length - 1; i >= 1; i--) {
-        let der;
         try {
-            der = Buffer.isBuffer(certChain[i])
-                ? certChain[i]
-                : b64urlToBuffer(certChain[i]);
-        } catch {
-            continue;
-        }
-        try {
-            const c = new X509Certificate(der);
+            const c = certToX509(certChain[i]);
+            if (isTrustedCert(c)) continue; // 信任锚不是客户端空间标识
             if (c.subject !== c.issuer) return c; // 非自签 → 中间证书
         } catch { /* skip invalid */ }
     }
@@ -453,5 +503,6 @@ export {
     parseMqttAuthText,
     parseMqttAuthFromProtocol,
     verifyMqttAuth,
+    verifyMqttAuthChain,
     calculateMqttBackendId,
 };

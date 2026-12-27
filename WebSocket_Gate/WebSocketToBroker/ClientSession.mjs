@@ -1,6 +1,6 @@
 // multi-bridge-server.js
 
-import {parseMqttAuthFromProtocol,verifyMqttAuth,calculateMqttBackendId} from './CertAuth.mjs';
+import * as CertAuth from './CertAuth.mjs';
 import {createNewConnection, releaseConnection, relayMessageToBackend, destoryWorld} from './MqttProxy.mjs';
 
 
@@ -19,23 +19,33 @@ const handleVerifyClient = (info, done) => {
     const raw = info.req.headers['sec-websocket-protocol'];
     if (!raw || !raw.trim()) {
         console.warn('[verifyClient] handleVerifyClient missing sec-websocket-protocol');
-        return cb(false, 401, 'Missing subprotocol');
+        done(false, 401, 'Missing subprotocol');
+        return;
     }
     // console.log('[ClientSession] handleVerifyClient raw:=<', raw, '>');
     const protocols = raw.split(',').map(s => s.trim()).filter(Boolean);
     // console.log('[ClientSession] handleVerifyClient protocols:=<', protocols, '>');
-    const {auth, certChain} = parseMqttAuthFromProtocol(protocols);
+    const {auth, certChain} = CertAuth.parseMqttAuthFromProtocol(protocols);
     // console.log('[ClientSession] handleVerifyClient auth:=<', auth, '>');
     // console.log('[ClientSession] handleVerifyClient certChain:=<', certChain, '>');
-    const isValid = verifyMqttAuth(auth, certChain);
-    console.log('[ClientSession] handleVerifyClient verifyMqttAuth result:=<', isValid, '>');
-    if (isValid) {
-        info.req.backEndId = calculateMqttBackendId(certChain);
-        console.log('[ClientSession] handleVerifyClient info.req.backEndId:=<', info.req.backEndId, '>');
-        done(true);
-    } else {
+    const verifiedChain = typeof CertAuth.verifyMqttAuthChain === 'function'
+        ? CertAuth.verifyMqttAuthChain(auth, certChain)
+        : (CertAuth.verifyMqttAuth(auth, certChain) ? certChain : null);
+    console.log('[ClientSession] handleVerifyClient verifyMqttAuth result:=<', Boolean(verifiedChain), '>');
+    if (!verifiedChain) {
         done(false, 4001, 'Unauthorized');
+        return;
     }
+    // 只用验证通过的证书链计算 backendId，忽略客户端额外塞入/重排的 cert-* 子协议。
+    const backendId = CertAuth.calculateMqttBackendId(verifiedChain);
+    if (!backendId) {
+        console.warn('[ClientSession] handleVerifyClient unable to choose backend from verified chain');
+        done(false, 4001, 'Unauthorized');
+        return;
+    }
+    info.req.backEndId = backendId;
+    console.log('[ClientSession] handleVerifyClient info.req.backEndId:=<', info.req.backEndId, '>');
+    done(true);
 }
 
 
