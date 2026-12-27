@@ -82,6 +82,11 @@ CSR CN must match `^OTMC-Client_Intermediate_4_Space_1st_level_Cert$`. Signing
 uses `client_cert/client-broker-inter.{crt,key}` with
 `client-space-top.{ext,srl}`.
 
+The machine-readable API contract is `SpaceService/openapi.yaml` (OpenAPI
+3.0.3). It documents `GET /pow/challenge` and
+`POST /sign/client/space-1st-level` (service paths; prefix with
+`/api/v1/space` when calling through nginx) for non-JavaScript clients.
+
 The signing route is protected by a Bitcoin-style proof of work to deter
 malicious or automated registration. `GET /api/v1/space/pow/challenge` returns
 `{ algorithm, challenge, difficulty, expiresAt, expiresIn }` with `algorithm`

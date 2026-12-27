@@ -13,4 +13,8 @@ opencode run Dashboard/www/setup/browser/leader/ 加入新功能 MQTT里面ACL�
 ```bash
 opencode run Dashboard/SpaceService 加入防止恶意注册功能，每次请求的时候客户端需要加上一个经过反复计算才能得到的随机数，服务端验证这个随机数是否正确，防止恶意注册 就像比特币的工作量证明一样，客户端需要计算一个随机数，服务端验证这个随机数是否正确，防止恶意注册
 ```
+
+```bash
+opencode run Dashboard/SpaceService 创建一个openapi的文档，记述/sign/client/space-1st-level和 /pow/challenge 的rest API接口，方便其他语言的客户端调用
 ```
+

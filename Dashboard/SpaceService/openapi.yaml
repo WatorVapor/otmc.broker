@@ -1,0 +1,415 @@
+openapi: 3.0.3
+info:
+  title: OTMC SpaceService API
+  version: 1.0.0
+  description: |
+    OTMC Dashboard `SpaceService` 的 REST API，用于申请 Space 一级证书，并通过工作量证明（Proof of Work）防止恶意注册。
+
+    ### 调用流程
+
+    1. 调用 `GET /pow/challenge` 获取一次性 `challenge`、`difficulty`（默认 18）和过期时间（默认 300 秒）。
+    2. 在本地枚举 `nonce`（1~128 个字符，匹配 `^[A-Za-z0-9._-]{1,128}$`），使
+       `SHA-256(UTF-8(challenge + ":" + nonce))` 的摘要至少有 `difficulty` 个前导零 bit。
+    3. 将 `csr`、`profile: "space-1st-level"`、`pow: { challenge, nonce }` POST 到
+       `/sign/client/space-1st-level`。验证成功后该 `challenge` 立即失效，不可重放。
+
+    ### 鉴权说明
+
+    `POST /sign/client/space-1st-level` 当前接受任意 `Authorization` 头（`authenticateBearer` 为空操作），
+    没有真实的 token 校验。请仅在受信任的本机或内网环境中暴露该服务。
+servers:
+  - url: /api/v1/space
+    description: 通过 Dashboard nginx 同源访问（推荐）；nginx 会剥掉该前缀。
+  - url: https://otmc-dashboard.wator.xyz/api/v1/space
+    description: 通过 Dashboard nginx 的 HTTPS 端口访问。
+    variables:
+      dashboardHost:
+        default: otmc-dashboard.wator.xyz
+        description: Dashboard nginx 的主机名或 IP。
+tags:
+  - name: Proof of Work
+    description: 工作量证明挑战相关接口。
+  - name: Signing
+    description: 证书签发相关接口。
+paths:
+  /pow/challenge:
+    get:
+      tags:
+        - Proof of Work
+      operationId: getPowChallenge
+      summary: 获取一次性工作量证明挑战
+      description: |
+        生成一个随机 `challenge`（32 随机字节的 64 位小写十六进制字符串），
+        记录当前难度和过期时间，然后返回给客户端。
+
+        客户端需要找到满足以下条件的 `nonce`：
+
+        - `nonce` 为 1~128 个字符的字符串，匹配正则 `^[A-Za-z0-9._-]{1,128}$`；
+        - 对 `UTF-8(challenge + ":" + nonce)` 计算 SHA-256；
+        - 摘要按大端位序（bit 0 为第一个字节的最高位）统计，至少有 `difficulty` 个前导零 bit。
+
+        Python 校验示例：
+
+        ```python
+        import hashlib
+
+        digest = hashlib.sha256(f"{challenge}:{nonce}".encode("utf-8")).digest()
+        ok = int.from_bytes(digest, "big") >> (256 - difficulty) == 0
+        ```
+
+        挑战保存在服务端内存中：
+
+        - 默认有效期 300 秒，过期后验证会返回 `expired pow challenge`；
+        - 每个 challenge 只能被成功签发请求消费一次，之后返回 `invalid or used pow challenge`；
+        - 未使用的 challenge 最多保存 10000 个，超出时淘汰最旧的；
+        - 服务重启会清空所有未使用的 challenge。
+
+        响应带有 `Cache-Control: no-store`，客户端也不应缓存挑战。
+      responses:
+        '200':
+          description: 成功签发一个工作量证明挑战。
+          headers:
+            Cache-Control:
+              description: 固定为 `no-store`。
+              schema:
+                type: string
+                example: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PowChallenge'
+              examples:
+                default:
+                  summary: 默认难度 18、有效期 300 秒
+                  value:
+                    algorithm: sha256
+                    challenge: 3f1c8a0d5e9b7246c0a1d2e3f405162738495a6b7c8d9e0f1a2b3c4d5e6f7081
+                    difficulty: 18
+                    expiresAt: '2026-12-27T05:30:00.000Z'
+                    expiresIn: 300
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /sign/client/space-1st-level:
+    post:
+      tags:
+        - Signing
+      operationId: signClientSpace1stLevel
+      summary: 签发 Space 一级证书
+      description: |
+        使用 Space 1st-level CA（`client-broker-inter`）为客户端提交的 CSR 签发 X.509 证书。
+
+        请求必须同时携带一个已求解且未使用的工作量证明 `pow`。
+
+        处理步骤与限制：
+
+        1. 校验 `csr`（非空字符串）与 `profile`（必须为 `space-1st-level`）。
+        2. 校验 `pow.challenge`、`pow.nonce` 格式，以及后者的 SHA-256 前导零 bit 是否满足难度。
+           验证通过后 challenge 立即被消费，即使后续 CSR 校验失败也不会退回。
+        3. 用 `openssl req -verify` 校验 CSR 自签名。
+        4. 解析 CSR Subject，要求 `CN` 精确匹配
+           `^OTMC-Client_Intermediate_4_Space_1st_level_Cert$`，否则返回 400 `subject policy violation`。
+        5. 用 `client-broker-inter.crt` / `.key` 与扩展文件 `client-space-top.ext` 签发证书，
+           有效期为 36500 天，摘要算法为 SHA-384。
+           如果 CSR 带有 MQTT ACL 扩展请求（OID `1.3.6.1.4.1.99999.1.1`），则同时以
+           `-copy_extensions copy` 将 CSR 中的扩展复制到证书。
+        6. 临时文件按 `SHA-256(csr)` 放在独立工作目录，请求结束后（无论成功或失败）都会清理。
+
+        其他限制：
+
+        - 请求体必须是 JSON，大小上限 64 KB；超限返回 413 `{"error":"internal error"}`。
+        - JSON 解析失败返回 400 `{"error":"internal error"}`。
+        - 请求体中的多余字段会被忽略（例如前端可能发送的 `keyUsage`、`basicConstraints`、`requestedDays`）。
+        - 当前未实现真实鉴权，`Authorization` 请求头可选且会被忽略。
+
+        `pow` 验证失败时可能返回的 400 错误码：
+        `pow is required`、`invalid pow challenge`、`invalid pow nonce`、
+        `invalid or used pow challenge`、`expired pow challenge`、`invalid proof of work`。
+
+        同一次挑战可以尝试多个不同 nonce；如果 nonce 不满足难度，challenge 仍保持有效，
+        客户端可以继续求解，直到成功或过期。一个 challenge 只有在验证成功后才会被消费。
+      parameters:
+        - name: Authorization
+          in: header
+          required: false
+          description: 可选，当前服务端不做任何校验（`authenticateBearer` 为空操作），保留该头仅为兼容未来鉴权。
+          schema:
+            type: string
+            example: Bearer <token>
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SignRequest'
+            examples:
+              default:
+                summary: 签发 Space 一级证书
+                value:
+                  csr: |
+                    -----BEGIN CERTIFICATE REQUEST-----
+                    ...base64 编码的 CSR...
+                    -----END CERTIFICATE REQUEST-----
+                  profile: space-1st-level
+                  pow:
+                    challenge: 3f1c8a0d5e9b7246c0a1d2e3f405162738495a6b7c8d9e0f1a2b3c4d5e6f7081
+                    nonce: '1234567'
+      responses:
+        '200':
+          description: 签发成功，返回证书 PEM 与元数据。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignResponse'
+              examples:
+                default:
+                  summary: 签发成功
+                  value:
+                    certificate: |
+                      -----BEGIN CERTIFICATE-----
+                      ...base64 编码的已签发证书...
+                      -----END CERTIFICATE-----
+                    chain:
+                      - |
+                        -----BEGIN CERTIFICATE-----
+                        ...base64 编码的签发 CA 证书...
+                        -----END CERTIFICATE-----
+                    serial: 0A1B2C
+                    notBefore: Jan  1 00:00:00 2026 GMT
+                    notAfter: Jan  1 00:00:00 2126 GMT
+                    issuerCN: OTMC-Client_Intermediate_4_Client_Broker_Inter_Cert
+                    requestId: 9b7f5e2c1d0a8f6e4c3b2a1908172635445362718091a2b3c4d5e6f708192a3b
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '500':
+          $ref: '#/components/responses/InternalError'
+components:
+  schemas:
+    PowChallenge:
+      type: object
+      description: 工作量证明挑战。
+      required:
+        - algorithm
+        - challenge
+        - difficulty
+        - expiresAt
+        - expiresIn
+      additionalProperties: false
+      properties:
+        algorithm:
+          type: string
+          enum:
+            - sha256
+          description: 哈希算法，目前固定为 `sha256`。
+        challenge:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: 32 字节随机数的 64 位小写十六进制字符串。
+          example: 3f1c8a0d5e9b7246c0a1d2e3f405162738495a6b7c8d9e0f1a2b3c4d5e6f7081
+        difficulty:
+          type: integer
+          minimum: 1
+          maximum: 64
+          description: SHA-256 摘要必须满足的前导零 bit 数量，默认 18。
+          example: 18
+        expiresAt:
+          type: string
+          format: date-time
+          description: 挑战过期时间（ISO 8601 / UTC）。
+          example: '2026-12-27T05:30:00.000Z'
+        expiresIn:
+          type: integer
+          minimum: 1
+          description: 从签发时刻起剩余的有效秒数（默认 300）。
+          example: 300
+    PowProof:
+      type: object
+      description: |
+        已求解的工作量证明。
+        `challenge` 必须来自最近一次 `GET /pow/challenge` 且尚未被使用。
+      required:
+        - challenge
+        - nonce
+      additionalProperties: true
+      properties:
+        challenge:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: 服务端签发的 challenge。
+          example: 3f1c8a0d5e9b7246c0a1d2e3f405162738495a6b7c8d9e0f1a2b3c4d5e6f7081
+        nonce:
+          type: string
+          pattern: '^[A-Za-z0-9._-]{1,128}$'
+          description: |
+            满足难度的 nonce：1~128 个字符，匹配 `^[A-Za-z0-9._-]{1,128}$`。
+            通常使用十进制整数字符串（如 `"1234567"`），
+            使 `SHA-256(UTF-8(challenge + ":" + nonce))` 至少有 `difficulty` 个前导零 bit。
+          example: '1234567'
+    SignRequest:
+      type: object
+      description: 证书签发请求体。多余字段会被服务端忽略。
+      required:
+        - csr
+        - profile
+        - pow
+      additionalProperties: true
+      properties:
+        csr:
+          type: string
+          minLength: 1
+          description: |
+            PEM 编码的 PKCS#10 证书签名请求（CSR）。
+            必须通过自签名校验，且 Subject 的 CN 必须精确匹配
+            `^OTMC-Client_Intermediate_4_Space_1st_level_Cert$`。
+          example: |
+            -----BEGIN CERTIFICATE REQUEST-----
+            ...base64 编码的 CSR...
+            -----END CERTIFICATE REQUEST-----
+        profile:
+          type: string
+          enum:
+            - space-1st-level
+          description: 签发配置；目前仅支持 `space-1st-level`。
+          example: space-1st-level
+        pow:
+          $ref: '#/components/schemas/PowProof'
+    SignResponse:
+      type: object
+      description: 签发成功响应。
+      required:
+        - certificate
+        - chain
+        - serial
+        - notBefore
+        - notAfter
+        - issuerCN
+        - requestId
+      additionalProperties: false
+      properties:
+        certificate:
+          type: string
+          description: 已签发证书的 PEM 文本。
+          example: |
+            -----BEGIN CERTIFICATE-----
+            ...base64 编码的已签发证书...
+            -----END CERTIFICATE-----
+        chain:
+          type: array
+          description: 签发 CA 证书 PEM 列表；目前固定为单元素数组，包含签发该证书的 CA 证书。
+          items:
+            type: string
+          minItems: 1
+        serial:
+          type: string
+          description: 证书序列号，取自 `openssl x509 -serial` 输出的十六进制字符串（通常为大写）。
+          example: 0A1B2C
+        notBefore:
+          type: string
+          description: |
+            证书生效时间，格式为 OpenSSL `x509 -dates` 的原样输出
+            （例如 `Jan  1 00:00:00 2026 GMT`），不是 ISO 8601。
+          example: Jan  1 00:00:00 2026 GMT
+        notAfter:
+          type: string
+          description: 证书过期时间，格式为 OpenSSL `x509 -dates` 的原样输出（例如 `Jan  1 00:00:00 2126 GMT`）。
+          example: Jan  1 00:00:00 2126 GMT
+        issuerCN:
+          type: string
+          enum:
+            - OTMC-Client_Intermediate_4_Client_Broker_Inter_Cert
+          description: 签发者 CN，固定为 `OTMC-Client_Intermediate_4_Client_Broker_Inter_Cert`。
+        requestId:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: |
+            对 `csr` 字符串原文（UTF-8）计算 SHA-256 得到的十六进制摘要，
+            用于标识请求及服务端临时工作目录名。相同 CSR 会得到相同的 `requestId`。
+          example: 9b7f5e2c1d0a8f6e4c3b2a1908172635445362718091a2b3c4d5e6f708192a3b
+    ErrorResponse:
+      type: object
+      description: 错误响应。
+      required:
+        - error
+      additionalProperties: false
+      properties:
+        error:
+          type: string
+          description: 错误信息字符串，例如 `csr is required`、`subject policy violation`、`sign failed`、`internal error`。
+          example: csr is required
+        detail:
+          type: string
+          description: 仅签发过程抛出异常并返回 500 `sign failed` 时附带的内部错误详情。
+          example: 'Command failed: openssl ...'
+  responses:
+    BadRequest:
+      description: |
+        请求校验失败。响应体为 `ErrorResponse`，`error` 可能是以下值之一：
+
+        - `csr is required`：缺少 `csr` 或不是非空字符串；
+        - `unknown profile`：缺少 `profile` 或不是 `space-1st-level`；
+        - `pow is required`：缺少 `pow` 或不是对象；
+        - `invalid pow challenge`：`pow.challenge` 不是 64 位小写十六进制字符串；
+        - `invalid pow nonce`：`pow.nonce` 不符合 `^[A-Za-z0-9._-]{1,128}$`；
+        - `invalid or used pow challenge`：challenge 不存在、已被使用或被淘汰；
+        - `expired pow challenge`：challenge 已过期；
+        - `invalid proof of work`：nonce 不满足难度要求（challenge 仍可继续使用）；
+        - `subject policy violation`：CSR 的 CN 不符合配置要求或缺少 CN；
+        - `internal error`：请求体不是合法 JSON（由全局错误中间件返回）。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            missingCsr:
+              value:
+                error: csr is required
+            missingPow:
+              value:
+                error: pow is required
+            invalidProof:
+              value:
+                error: invalid proof of work
+            malformedJson:
+              value:
+                error: internal error
+    NotFound:
+      description: 路由不存在或 HTTP 方法不匹配。响应体为 `{"error":"not found"}`。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            notFound:
+              value:
+                error: not found
+    PayloadTooLarge:
+      description: 请求体超过 64 KB 限制。由全局错误中间件返回 `{"error":"internal error"}`。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            tooLarge:
+              value:
+                error: internal error
+    InternalError:
+      description: |
+        服务端内部错误。签发失败时响应为 `{"error":"sign failed","detail":"..."}`；
+        其他未处理错误为 `{"error":"internal error"}`。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            signFailed:
+              value:
+                error: sign failed
+                detail: 'Command failed: openssl req ...'
+            internalError:
+              value:
+                error: internal error
