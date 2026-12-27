@@ -1,7 +1,7 @@
 services:
   dash-space-test:
     container_name: otmc-dashboard-space-test
-    image: python:3.11-slim-bullseye
+    image: python:3.12-slim
     volumes:
       - .:/tests
     working_dir: /tests
