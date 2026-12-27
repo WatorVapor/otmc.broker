@@ -13,3 +13,6 @@ opencode run Nodejs_Broker代码里面，跨 Broker 同步订阅关系和消息�
 ```
 
 
+```bash
+opencode run Nodejs_Broker代码里面，修改Node Broker AUTH 空集合绕过
+```

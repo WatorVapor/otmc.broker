@@ -183,9 +183,16 @@ class ClientSessionInternal {
     console.log('ClientSessionInternal:handleAuth:pubKeyHash=<', pubKeyHash, '>');
 
 
+    if (!Array.isArray(authDataJson.challenges) || authDataJson.challenges.length === 0) {
+      console.log('ClientSessionInternal:handleAuth:missing challenges');
+      this.sendConnack(socket, MQTT_5_REASON_CODE_NOT_AUTHORIZED);
+      return;
+    }
+
     const challengeHash = cltCert.verifySignature(authDataJson.challenges);
     console.log('ClientSessionInternal:handleAuth:challengeHash=<', challengeHash, '>');
-    if (challengeHash.length === 0) {
+    const verifiedCount = challengeHash instanceof Set ? challengeHash.size : 0;
+    if (verifiedCount === 0) {
       console.log('ClientSessionInternal:handleAuth:Signature verification failed');
       this.sendConnack(socket, MQTT_5_REASON_CODE_NOT_AUTHORIZED);
       return;

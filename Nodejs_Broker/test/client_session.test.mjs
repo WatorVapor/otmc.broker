@@ -230,10 +230,10 @@ test('AUTH with an invalid certificate chain is rejected', () => {
     assert.equal(certificateState.certArgs.clientId, 'client-1');
 });
 
-test('current behaviour: an empty verified-challenge set is not rejected', () => {
-    // Known bug: handleAuth() checks `challengeHash.length === 0`, but
-    // verifySignature() returns a Set (which has .size, not .length). The
-    // check therefore never fires and the client is accepted with read ACLs.
+test('AUTH with an empty verified-challenge set is rejected', () => {
+    // Regression: handleAuth() used to check `challengeHash.length === 0`,
+    // but verifySignature() returns a Set (which has .size, not .length), so
+    // an empty verified set was accepted with read ACLs.
     certificateState.verified = new Set();
     const socket = createSocket();
     socket.clientId = 'client-1';
@@ -248,12 +248,29 @@ test('current behaviour: an empty verified-challenge set is not rejected', () =>
     });
 
     const connack = onlyPacket(socket);
-    assert.equal(connack.reasonCode, REASON_SUCCESS);
-    assert.deepEqual(JSON.parse(connack.properties.userProperties.acl), [
-        { topic: 'hash-2/#', action: 'read' },
-        { topic: 'hash-2/hash-3/#', action: 'read' },
-        { topic: 'hash-2/hash-3/hash-4/#', action: 'read' },
-    ]);
+    assert.equal(connack.cmd, 'connack');
+    assert.equal(connack.reasonCode, REASON_NOT_AUTHORIZED);
+    assert.equal(socket.ended, true);
+    assert.equal(session.internal.acl.getAcl('client-1'), undefined);
+});
+
+test('AUTH with missing or empty challenges is rejected without calling verifySignature', () => {
+    for (const challenges of [undefined, [], 'not-an-array']) {
+        const socket = createSocket();
+        socket.clientId = 'client-1';
+        const session = new ClientSession(socket);
+
+        session.handlePacket(socket, {
+            cmd: 'auth',
+            properties: {
+                authenticationMethod: 'certchain',
+                authenticationData: JSON.stringify(authData({ challenges })),
+            },
+        });
+
+        assert.equal(onlyPacket(socket).reasonCode, REASON_NOT_AUTHORIZED);
+        assert.equal(certificateState.challenges, null);
+    }
 });
 
 test('AUTH with a valid chain and signature returns CONNACK with the computed ACL', () => {

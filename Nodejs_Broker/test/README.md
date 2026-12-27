@@ -60,7 +60,5 @@ a visible test change:
   an exact subscription exists, so wildcard subscribers miss the message.
 - Overlapping wildcard patterns can deliver the same client twice.
 - A shorter literal subscription is treated as a prefix match.
-- An empty verified-challenge `Set` is not rejected: `handleAuth()` checks
-  `.length` instead of `.size`.
 - `ClientSession` creates its parser without `protocolVersion: 5`, so a
   standalone AUTH packet is rejected by `mqtt-packet`; CONNECT still parses.
