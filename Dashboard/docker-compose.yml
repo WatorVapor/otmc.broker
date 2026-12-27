@@ -38,19 +38,6 @@ services:
           memory: 256M
         reservations:
           memory: 32M
-  dash-space-test:
-    container_name: otmc-dashboard-space-test
-    image: python:3.11-slim-bullseye
-    volumes:
-      - ./SpaceService/test:/tests
-    working_dir: /tests
-    environment:
-      SPACE_API_BASE_URL: ${SPACE_API_BASE_URL:-https://otmc-dashboard.wator.xyz/api/v1/space}
-    profiles:
-      - test
-    command: >
-      sh -c "pip install --no-cache-dir --disable-pip-version-check -r requirements.txt &&
-      pytest -v -p no:cacheprovider test-space.py"
 volumes:
   # 定义共享卷，用于传递 Unix socket 文件
   otmc-dashboard:

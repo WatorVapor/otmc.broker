@@ -21,15 +21,15 @@ The suite needs the `--experimental-test-module-mocks` flag (already set in
 (`https://otmc-dashboard.wator.xyz/api/v1/space`) using `requests` and
 `pytest`, and uses `cryptography` to generate a fresh CSR and verify the issued
 certificate. Run it with the `dash-space-test` service (image
-`python:3.11-slim-bullseye`) from the repository root:
+`python:3.11-slim-bullseye`) from this directory (or use `-f` from anywhere):
 
 ```bash
-docker compose -f Dashboard/docker-compose.yml --profile test run --rm dash-space-test
+docker compose run --rm dash-space-test
 ```
 
 Override the target with `SPACE_API_BASE_URL`, for example:
 
 ```bash
 SPACE_API_BASE_URL=https://example.test/api/v1/space \
-  docker compose -f Dashboard/docker-compose.yml --profile test run --rm dash-space-test
+  docker compose run --rm dash-space-test
 ```

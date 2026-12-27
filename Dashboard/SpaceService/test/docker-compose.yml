@@ -1,0 +1,12 @@
+services:
+  dash-space-test:
+    container_name: otmc-dashboard-space-test
+    image: python:3.11-slim-bullseye
+    volumes:
+      - .:/tests
+    working_dir: /tests
+    environment:
+      SPACE_API_BASE_URL: ${SPACE_API_BASE_URL:-https://otmc-dashboard.wator.xyz/api/v1/space}
+    command: >
+      sh -c "pip install --no-cache-dir --disable-pip-version-check -r requirements.txt &&
+      pytest -v -p no:cacheprovider test-space.py"

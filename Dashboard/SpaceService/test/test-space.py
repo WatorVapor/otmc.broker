@@ -5,9 +5,9 @@ The API is exposed by the dashboard nginx under ``/api/v1/space``:
 * ``GET  /pow/challenge``
 * ``POST /sign/client/space-1st-level``
 
-Run with pytest, for example through the repository docker-compose service::
+Run with pytest, for example through this directory's docker-compose service::
 
-    docker compose -f Dashboard/docker-compose.yml --profile test run --rm dash-space-test
+    docker compose -f Dashboard/SpaceService/test/docker-compose.yml run --rm dash-space-test
 
 Override the target with ``SPACE_API_BASE_URL`` when testing another deployment.
 """
