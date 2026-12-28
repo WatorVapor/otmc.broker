@@ -21,14 +21,108 @@ OTMC（Open Trustless MQTT Cluster）は、小規模な IoT 環境向けに設�
 
 ## アーキテクチャ
 
-### 静的アーキテクチャ（フローチャート）
+### 静的アーキテクチャ
 
 ```mermaid
-flowchart LR
-    Space["Space<br/>オーナー鍵 · CA · 埋め込み ACL"] -->|証明書を発行| Device["デバイス"]
-    Device -->|"MQTT 5 mTLS"| Broker["Broker ノード"]
-    Broker -->|"証明書チェーン検証 · ACL 強制"| Space
-    Broker <-->|"Space 単位のメッセージ"| Valkey[("Valkey クラスター")]
+flowchart TB
+    subgraph Spaces["MQTT クライアント"]
+        direction LR
+        subgraph SP1["クライアント Space 1 \n 同一の Space トップ証明書が\nすべてのクライアント証明書を発行\n証明書チェーンによる Space 管理と隔離"]
+            direction TB
+            C1a["Client 1-A"] <-->|ACL に基づき相互通信| C1b["Client 1-B"]
+        end
+        subgraph SP2["クライアント Space 2\n 同一の Space トップ証明書が\nすべてのクライアント証明書を発行\n証明書チェーンによる Space 管理と隔離"]
+            direction TB
+            C2a["Client 2-A"] <-->|ACL に基づき相互通信| C2b["Client 2-B"]
+        end
+        subgraph SP3["クライアント Space 3\n 同一の Space トップ証明書が\nすべてのクライアント証明書を発行\n証明書チェーンによる Space 管理と隔離"]
+            direction TB
+            C3a["Client 3-A"] <-->|ACL に基づき相互通信| C3b["Client 3-B"]
+        end
+        subgraph SP4["クライアント Space 4\n 同一の Space トップ証明書が\nすべてのクライアント証明書を発行\n証明書チェーンによる Space 管理と隔離"]
+            direction TB
+            C4a["Client 4-A"] <-->|ACL に基づき相互通信| C4b["Client 4-B"]
+        end
+        subgraph SP5["クライアント Space 5\n 同一の Space トップ証明書が\nすべてのクライアント証明書を発行\n証明書チェーンによる Space 管理と隔離"]
+            direction TB
+            C5a["Client 5-A"] <-->|ACL に基づき相互通信| C5b["Client 5-B"]
+        end
+        subgraph SP6["クライアント Space 6\n 同一の Space トップ証明書が\nすべてのクライアント証明書を発行\n証明書チェーンによる Space 管理と隔離"]
+            direction TB
+            C6a["Client 6-A"] <-->|ACL に基づき相互通信| C6b["Client 6-B"]
+        end
+
+        %% Space 間は ACL に基づき隔離（水平隣接、破線）
+        %%SP1 <-.->|ACL に基づき隔離| SP4
+        %%SP2 <-.->|ACL に基づき隔離| SP3
+        %%SP3 <-.->|ACL に基づき隔離| SP4
+        %%SP4 <-.->|ACL に基づき隔離| SP5
+        %%SP5 <-.->|ACL に基づき隔離| SP6
+
+
+    end
+
+    subgraph BrokerCluster["MQTT Broker オープン＋パーミッションレス クラスター"]
+        direction LR
+        B1["Broker ノード 1"]
+        B2["Broker ノード 2"]
+        B3["Broker ノード 3"]
+        B4["Broker ノード 4"]
+        B5["Broker ノード 5"]
+    end
+
+    subgraph RedisCluster["Redis クラスター"]
+        direction LR
+        R1["Redis ノード 1"]
+        R2["Redis ノード 2"]
+        R3["Redis ノード 3"]
+    end
+
+    SP1 -->|mTLS,\n Space 証明書の公開鍵に基づき\nBroker へルーティング\nMQTT の ACL を割り当て| B1
+    SP2 -->|mTLS,\n Space 証明書の公開鍵に基づき\nBroker へルーティング\nMQTT の ACL を割り当て| B2
+    SP3 -->|mTLS,\n Space 証明書の公開鍵に基づき\nBroker へルーティング\nMQTT の ACL を割り当て| B3
+    SP4 -->|mTLS,\n Space 証明書の公開鍵に基づき\nBroker へルーティング\nMQTT の ACL を割り当て| B4
+    SP5 -->|mTLS,\n Space 証明書の公開鍵に基づき\nBroker へルーティング\nMQTT の ACL を割り当て| B5
+    SP6 -->|mTLS,\n Space 証明書の公開鍵に基づき\nBroker へルーティング\nMQTT の ACL を割り当て| B5
+
+    B1 --> |Broker ノード発見\nBroker 間の少量メッセージ通信|R1
+    B2 --> |Broker ノード発見\nBroker 間の少量メッセージ通信|R2
+    B3 --> |Broker ノード発見\nBroker 間の少量メッセージ通信|R3
+    B4 --> |Broker ノード発見\nBroker 間の少量メッセージ通信|R1
+    B5 --> |Broker ノード発見\nBroker 間の少量メッセージ通信|R2
+
+    style Spaces fill:#FAFAFA,stroke:#888,stroke-width:2px,color:#333
+    style BrokerCluster fill:#E8F4FD,stroke:#2A7,stroke-width:2px,color:#035
+    style RedisCluster fill:#FDEDE8,stroke:#D63,stroke-width:2px,color:#830
+
+    style SP1 fill:#FFE0E0,stroke:#D33,stroke-width:2px,color:#900
+    style SP2 fill:#E0F0FF,stroke:#36C,stroke-width:2px,color:#036
+    style SP3 fill:#E0FFE0,stroke:#3A3,stroke-width:2px,color:#060
+    style SP4 fill:#FFF4D0,stroke:#C90,stroke-width:2px,color:#850
+    style SP5 fill:#F0E0FF,stroke:#93C,stroke-width:2px,color:#509
+    style SP6 fill:#E0FFFF,stroke:#099,stroke-width:2px,color:#066
+
+    style C1a fill:#FFE0E0,stroke:#D33
+    style C1b fill:#FFE0E0,stroke:#D33
+    style C2a fill:#E0F0FF,stroke:#36C
+    style C2b fill:#E0F0FF,stroke:#36C
+    style C3a fill:#E0FFE0,stroke:#3A3
+    style C3b fill:#E0FFE0,stroke:#3A3
+    style C4a fill:#FFF4D0,stroke:#C90
+    style C4b fill:#FFF4D0,stroke:#C90
+    style C5a fill:#F0E0FF,stroke:#93C
+    style C5b fill:#F0E0FF,stroke:#93C
+    style C6a fill:#E0FFFF,stroke:#099
+    style C6b fill:#E0FFFF,stroke:#099
+
+    style B1 fill:#E8F4FD,stroke:#2A7
+    style B2 fill:#E8F4FD,stroke:#2A7
+    style B3 fill:#E8F4FD,stroke:#2A7
+    style B4 fill:#E8F4FD,stroke:#2A7
+    style B5 fill:#E8F4FD,stroke:#2A7
+    style R1 fill:#FDEDE8,stroke:#D63
+    style R2 fill:#FDEDE8,stroke:#D63
+    style R3 fill:#FDEDE8,stroke:#D63
 ```
 
 ### Space 証明書の発行（ユースケース図）

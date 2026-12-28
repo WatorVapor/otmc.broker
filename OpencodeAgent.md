@@ -41,3 +41,6 @@ opencode run 以Propose.MD内容，更新Propose-ja.md Propose-zh.md
 ```bash
 opencode run  Propose-zh.md 没有更新，在做一次刚才的更新
 ```
+```bash
+opencode run  根据Propose-zh.md的新内容，修改 Propose-ja.md和 Propose.md
+```

@@ -21,26 +21,121 @@ OTMC（Open Trustless MQTT Cluster，开放去信任 MQTT 集群）是一套面�
 
 ## 架构
 
-### 静态架构（流程图）
+### 静态架构
 
 ```mermaid
-flowchart LR
-    Space["Space<br/>所有者密钥 · CA · 内嵌 ACL"] -->|签发证书| Device["设备"]
-    Device -->|"MQTT 5 mTLS"| Broker["Broker 节点"]
-    Broker -->|"验证证书链 · 执行 ACL"| Space
-    Broker <-->|"按 Space 隔离的消息"| Valkey[("Valkey 集群")]
+flowchart TB
+    subgraph Spaces["MQTT 客户端"]
+        direction LR
+        subgraph SP1["客户端空间 1 \n 由同一个空间顶级证书\n来签发所有客户端证书\n基于证书链的空间管理和隔绝"]
+            direction TB
+            C1a["Client 1-A"] <-->|基于ACL互通| C1b["Client 1-B"]
+        end
+        subgraph SP2["客户端空间 2\n 由同一个空间顶级证书\n来签发所有客户端证书\n基于证书链的空间管理和隔绝"]
+            direction TB
+            C2a["Client 2-A"] <-->|基于ACL互通| C2b["Client 2-B"]
+        end
+        subgraph SP3["客户端空间 3\n 由同一个空间顶级证书\n来签发所有客户端证书\n基于证书链的空间管理和隔绝"]
+            direction TB
+            C3a["Client 3-A"] <-->|基于ACL互通| C3b["Client 3-B"]
+        end
+        subgraph SP4["客户端空间 4\n 由同一个空间顶级证书\n来签发所有客户端证书\n基于证书链的空间管理和隔绝"]
+            direction TB
+            C4a["Client 4-A"] <-->|基于ACL互通| C4b["Client 4-B"]
+        end
+        subgraph SP5["客户端空间 5\n 由同一个空间顶级证书\n来签发所有客户端证书\n基于证书链的空间管理和隔绝"]
+            direction TB
+            C5a["Client 5-A"] <-->|基于ACL互通| C5b["Client 5-B"]
+        end
+        subgraph SP6["客户端空间 6\n 由同一个空间顶级证书\n来签发所有客户端证书\n基于证书链的空间管理和隔绝"]
+            direction TB
+            C6a["Client 6-A"] <-->|基于ACL互通| C6b["Client 6-B"]
+        end
+
+        %% 空间之间基于 ACL 隔绝（水平相邻，虚线）
+        %%SP1 <-.->|基于ACL隔绝| SP4
+        %%SP2 <-.->|基于ACL隔绝| SP3
+        %%SP3 <-.->|基于ACL隔绝| SP4
+        %%SP4 <-.->|基于ACL隔绝| SP5
+        %%SP5 <-.->|基于ACL隔绝| SP6
+
+
+    end
+
+    subgraph BrokerCluster["MQTT Broker 开放+无需许可 集群"]
+        direction LR
+        B1["Broker 节点 1"]
+        B2["Broker 节点 2"]
+        B3["Broker 节点 3"]
+        B4["Broker 节点 4"]
+        B5["Broker 节点 5"]
+    end
+
+    subgraph RedisCluster["Redis 集群"]
+        direction LR
+        R1["Redis 节点 1"]
+        R2["Redis 节点 2"]
+        R3["Redis 节点 3"]
+    end
+
+    SP1 -->|mTLS,\n 基于空间证书公钥\n路由Broker\n分配MQTT的ACL| B1
+    SP2 -->|mTLS,\n 基于空间证书公钥\n路由Broker\n分配MQTT的ACL| B2
+    SP3 -->|mTLS,\n 基于空间证书公钥\n路由Broker\n分配MQTT的ACL| B3
+    SP4 -->|mTLS,\n 基于空间证书公钥\n路由Broker\n分配MQTT的ACL| B4
+    SP5 -->|mTLS,\n 基于空间证书公钥\n路由Broker\n分配MQTT的ACL| B5
+    SP6 -->|mTLS,\n 基于空间证书公钥\n路由Broker\n分配MQTT的ACL| B5
+
+    B1 --> |Broker节点发现\n跨Broker少量消息通信|R1
+    B2 --> |Broker节点发现\n跨Broker少量消息通信|R2
+    B3 --> |Broker节点发现\n跨Broker少量消息通信|R3
+    B4 --> |Broker节点发现\n跨Broker少量消息通信|R1
+    B5 --> |Broker节点发现\n跨Broker少量消息通信|R2
+
+    style Spaces fill:#FAFAFA,stroke:#888,stroke-width:2px,color:#333
+    style BrokerCluster fill:#E8F4FD,stroke:#2A7,stroke-width:2px,color:#035
+    style RedisCluster fill:#FDEDE8,stroke:#D63,stroke-width:2px,color:#830
+
+    style SP1 fill:#FFE0E0,stroke:#D33,stroke-width:2px,color:#900
+    style SP2 fill:#E0F0FF,stroke:#36C,stroke-width:2px,color:#036
+    style SP3 fill:#E0FFE0,stroke:#3A3,stroke-width:2px,color:#060
+    style SP4 fill:#FFF4D0,stroke:#C90,stroke-width:2px,color:#850
+    style SP5 fill:#F0E0FF,stroke:#93C,stroke-width:2px,color:#509
+    style SP6 fill:#E0FFFF,stroke:#099,stroke-width:2px,color:#066
+
+    style C1a fill:#FFE0E0,stroke:#D33
+    style C1b fill:#FFE0E0,stroke:#D33
+    style C2a fill:#E0F0FF,stroke:#36C
+    style C2b fill:#E0F0FF,stroke:#36C
+    style C3a fill:#E0FFE0,stroke:#3A3
+    style C3b fill:#E0FFE0,stroke:#3A3
+    style C4a fill:#FFF4D0,stroke:#C90
+    style C4b fill:#FFF4D0,stroke:#C90
+    style C5a fill:#F0E0FF,stroke:#93C
+    style C5b fill:#F0E0FF,stroke:#93C
+    style C6a fill:#E0FFFF,stroke:#099
+    style C6b fill:#E0FFFF,stroke:#099
+
+    style B1 fill:#E8F4FD,stroke:#2A7
+    style B2 fill:#E8F4FD,stroke:#2A7
+    style B3 fill:#E8F4FD,stroke:#2A7
+    style B4 fill:#E8F4FD,stroke:#2A7
+    style B5 fill:#E8F4FD,stroke:#2A7
+    style R1 fill:#FDEDE8,stroke:#D63
+    style R2 fill:#FDEDE8,stroke:#D63
+    style R3 fill:#FDEDE8,stroke:#D63
 ```
 
 ### Space 证书签发（用例图）
 
 ```mermaid
-flowchart LR
-    Owner(["Space 所有者"])
-    Device(["设备"])
-    Service["SpaceService"]
-    Broker["Broker 节点"]
+flowchart TB
+    Owner["👤 Space 所有者"]
+    Device["🔌 设备"]
+    Service["⚙️ SpaceService"]
+    Broker["📡 Broker 节点"]
 
     subgraph System["Space 证书签发"]
+        direction TB
         Create(["创建 Space<br/>定义 ACL"])
         Issue(["签发 Space 证书<br/>内嵌 ACL"])
         Provision(["将证书<br/>配置到设备"])
@@ -55,6 +150,7 @@ flowchart LR
     Provision -.->|include| Connect
     Device --> Connect
     Broker -.->|support| Connect
+
 ```
 
 ### 消息路由与 ACL 校验（UML 时序图）

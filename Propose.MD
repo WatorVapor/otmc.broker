@@ -21,14 +21,108 @@ It enables anyone to create and operate their own MQTT Space without centralized
 
 ## Architecture
 
-### Static Architecture (Flowchart)
+### Static Architecture
 
 ```mermaid
-flowchart LR
-    Space["Space<br/>Owner Key · CA · Embedded ACL"] -->|issues certificate| Device["Device"]
-    Device -->|"MQTT 5 mTLS"| Broker["Broker Node"]
-    Broker -->|"verify chain · enforce ACL"| Space
-    Broker <-->|"Space-scoped messages"| Valkey[("Valkey Cluster")]
+flowchart TB
+    subgraph Spaces["MQTT Clients"]
+        direction LR
+        subgraph SP1["Client Space 1 \n One Space top certificate\nissues all client certificates\nSpace management and isolation by certificate chain"]
+            direction TB
+            C1a["Client 1-A"] <-->|ACL-based communication| C1b["Client 1-B"]
+        end
+        subgraph SP2["Client Space 2\n One Space top certificate\nissues all client certificates\nSpace management and isolation by certificate chain"]
+            direction TB
+            C2a["Client 2-A"] <-->|ACL-based communication| C2b["Client 2-B"]
+        end
+        subgraph SP3["Client Space 3\n One Space top certificate\nissues all client certificates\nSpace management and isolation by certificate chain"]
+            direction TB
+            C3a["Client 3-A"] <-->|ACL-based communication| C3b["Client 3-B"]
+        end
+        subgraph SP4["Client Space 4\n One Space top certificate\nissues all client certificates\nSpace management and isolation by certificate chain"]
+            direction TB
+            C4a["Client 4-A"] <-->|ACL-based communication| C4b["Client 4-B"]
+        end
+        subgraph SP5["Client Space 5\n One Space top certificate\nissues all client certificates\nSpace management and isolation by certificate chain"]
+            direction TB
+            C5a["Client 5-A"] <-->|ACL-based communication| C5b["Client 5-B"]
+        end
+        subgraph SP6["Client Space 6\n One Space top certificate\nissues all client certificates\nSpace management and isolation by certificate chain"]
+            direction TB
+            C6a["Client 6-A"] <-->|ACL-based communication| C6b["Client 6-B"]
+        end
+
+        %% Spaces are isolated by ACL (horizontally adjacent, dashed)
+        %%SP1 <-.->|ACL-based isolation| SP4
+        %%SP2 <-.->|ACL-based isolation| SP3
+        %%SP3 <-.->|ACL-based isolation| SP4
+        %%SP4 <-.->|ACL-based isolation| SP5
+        %%SP5 <-.->|ACL-based isolation| SP6
+
+
+    end
+
+    subgraph BrokerCluster["MQTT Broker Open + Permissionless Cluster"]
+        direction LR
+        B1["Broker Node 1"]
+        B2["Broker Node 2"]
+        B3["Broker Node 3"]
+        B4["Broker Node 4"]
+        B5["Broker Node 5"]
+    end
+
+    subgraph RedisCluster["Redis Cluster"]
+        direction LR
+        R1["Redis Node 1"]
+        R2["Redis Node 2"]
+        R3["Redis Node 3"]
+    end
+
+    SP1 -->|mTLS,\n route to Broker by\nSpace certificate public key\nassign MQTT ACL| B1
+    SP2 -->|mTLS,\n route to Broker by\nSpace certificate public key\nassign MQTT ACL| B2
+    SP3 -->|mTLS,\n route to Broker by\nSpace certificate public key\nassign MQTT ACL| B3
+    SP4 -->|mTLS,\n route to Broker by\nSpace certificate public key\nassign MQTT ACL| B4
+    SP5 -->|mTLS,\n route to Broker by\nSpace certificate public key\nassign MQTT ACL| B5
+    SP6 -->|mTLS,\n route to Broker by\nSpace certificate public key\nassign MQTT ACL| B5
+
+    B1 --> |Broker node discovery\nlow-volume cross-Broker messaging|R1
+    B2 --> |Broker node discovery\nlow-volume cross-Broker messaging|R2
+    B3 --> |Broker node discovery\nlow-volume cross-Broker messaging|R3
+    B4 --> |Broker node discovery\nlow-volume cross-Broker messaging|R1
+    B5 --> |Broker node discovery\nlow-volume cross-Broker messaging|R2
+
+    style Spaces fill:#FAFAFA,stroke:#888,stroke-width:2px,color:#333
+    style BrokerCluster fill:#E8F4FD,stroke:#2A7,stroke-width:2px,color:#035
+    style RedisCluster fill:#FDEDE8,stroke:#D63,stroke-width:2px,color:#830
+
+    style SP1 fill:#FFE0E0,stroke:#D33,stroke-width:2px,color:#900
+    style SP2 fill:#E0F0FF,stroke:#36C,stroke-width:2px,color:#036
+    style SP3 fill:#E0FFE0,stroke:#3A3,stroke-width:2px,color:#060
+    style SP4 fill:#FFF4D0,stroke:#C90,stroke-width:2px,color:#850
+    style SP5 fill:#F0E0FF,stroke:#93C,stroke-width:2px,color:#509
+    style SP6 fill:#E0FFFF,stroke:#099,stroke-width:2px,color:#066
+
+    style C1a fill:#FFE0E0,stroke:#D33
+    style C1b fill:#FFE0E0,stroke:#D33
+    style C2a fill:#E0F0FF,stroke:#36C
+    style C2b fill:#E0F0FF,stroke:#36C
+    style C3a fill:#E0FFE0,stroke:#3A3
+    style C3b fill:#E0FFE0,stroke:#3A3
+    style C4a fill:#FFF4D0,stroke:#C90
+    style C4b fill:#FFF4D0,stroke:#C90
+    style C5a fill:#F0E0FF,stroke:#93C
+    style C5b fill:#F0E0FF,stroke:#93C
+    style C6a fill:#E0FFFF,stroke:#099
+    style C6b fill:#E0FFFF,stroke:#099
+
+    style B1 fill:#E8F4FD,stroke:#2A7
+    style B2 fill:#E8F4FD,stroke:#2A7
+    style B3 fill:#E8F4FD,stroke:#2A7
+    style B4 fill:#E8F4FD,stroke:#2A7
+    style B5 fill:#E8F4FD,stroke:#2A7
+    style R1 fill:#FDEDE8,stroke:#D63
+    style R2 fill:#FDEDE8,stroke:#D63
+    style R3 fill:#FDEDE8,stroke:#D63
 ```
 
 ### Space Certificate Issuance (Use Case Diagram)
