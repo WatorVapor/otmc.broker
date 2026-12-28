@@ -201,7 +201,7 @@ TLS クライアント証明書は `HAProxy_Gate` で終端されますが、認
 ## ルーティングとサービスディスカバリ
 
 - `HAProxy_Gate/haproxy.cfg` は `:::8883` でクライアント mTLS を終端し、`tcp-request content lua.match_backend_by_dht` を実行します。
-- `lua/mqtt_route.lua` は提示されたすべての証明書（リーフが先、次に送信された順のチェーン）の公開鍵をハッシュし、**最後**のハッシュを取り、XOR 距離が最小の `mqtt_backend_<nodeId>` を選択します。距離はデコードされた Base58 の最初の 8 バイトのみを比較します。
+- `lua/mqtt_route.lua` は提示されたすべての証明書（リーフが先、次に送信された順のチェーン）の公開鍵をハッシュし、**最後**のハッシュを取り、XOR 距離が最小の `mqtt_backend_<nodeId>` を選択します。距離はデコードされた Base58 のハッシュ値全体に対して計算します。
 - `Nodejs_Broker/redis_config.mjs` は `internal_cert/internal-server.crt` の SPKI PEM に対する SHA-256 の Base58 として `nodeId` を導出します。同じ値が HAProxy バックエンドのサフィックスと Valkey キーのサフィックスになります。
 - `Nodejs_Broker/config.mjs` は `config.mqtt`（`host`、`port`）を Valkey に広告します。`HAProxy_Gate/dynamic-backend/` はそれらのレコードを読み、`HAProxy_Gate/backends/mqtt_backend_<nodeId>.cfg` を書き込み、HAProxy をリロードします。
 - HAProxy バックエンドファイルが信頼できる情報源です。ランタイム API（`socat ... add backend/server`）で追加されたバックエンドは次のリロードで失われます。
@@ -217,7 +217,7 @@ Sec-WebSocket-Protocol: mqtt, auth.<base64url token>, cert-leaf.<base64url DER>,
 - `CertAuth.mjs` は `auth.<base64url(json)>` と `cert-<label>.<base64url(der)>` サブプロトコルを解析します。トークンには `alg: ECDSA-P384-SHA384`、`ts`、`cid`、`payload`（`<cid>|<ts>`）、`sig`、DER チェーンが含まれます。
 - `client_cert/client-root.crt` と `client_cert/ca_inter_bundle.crt` の信頼アンカーまでチェーンを再構築し、証明書の有効性とリンクを確認し、`payload` に対する ECDSA P-384/SHA-384 署名を検証し、現在時刻から 5 分以上ずれたタイムスタンプを拒否します。受け入れられたトークンはタイムスタンプウィンドウが切れるまで上限付きのプロセス内リプレイキャッシュに記録されるため、同じトークンは同一プロセス内で再利用できません。
 - `calculateMqttBackendId()` は最上位の非自己署名中間証明書の SPKI DER を SHA-256 し、Base58 エンコードします。認証で返されたチェーンを使用し、未検証の証明書サブプロトコルは使いません。
-- `MqttBackEnd.mjs` は起動時に `/usr/local/etc/haproxy/backends` のすべての `mqtt_backend_*.cfg` ファイルを読み込み、デコードされた Base58 の最初の 8 バイトの XOR 距離が最小のバックエンドを選択します。
+- `MqttBackEnd.mjs` は起動時に `/usr/local/etc/haproxy/backends` のすべての `mqtt_backend_*.cfg` ファイルを読み込み、デコードされた Base58 ハッシュ全体の XOR 距離が最小のバックエンドを選択します。
 - `MqttProxy.mjs` は選択されたバックエンドの最初の `server` エントリへ TCP/TLS 接続を開き、生の WebSocket バイナリフレームを双方向にリレーします。TLS バックエンドでは設定された CA で証明書チェーンを検証し、対端証明書から導出した nodeId がバックエンドのサフィックスと一致するかを確認します。検証を無効にするのは明示的に `verify none` が設定された場合のみです。
 
 ### クロスブローカー配信

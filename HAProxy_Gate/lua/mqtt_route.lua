@@ -242,37 +242,57 @@ end
 
 
 
-local function base58_prefix_to_int64(s)
-  if not s or s == "" then return nil end
+-- 将 Base58 字符串解码为完整的哈希字节串
+local function base58_to_bytes(s)
+    if not s or s == "" then return nil end
 
-  local decoded = base58.decode(s)
-  if #decoded < 8 then
-    core.Warning("base58_prefix_to_int64: bad input [" .. tostring(s) .. "]")
-    return nil
-  end
-
-  local b1,b2,b3,b4,b5,b6,b7,b8 = decoded:byte(1, 8)
-  local v = 0
-  v = v | (b1 << 56)
-  v = v | (b2 << 48)
-  v = v | (b3 << 40)
-  v = v | (b4 << 32)
-  v = v | (b5 << 24)
-  v = v | (b6 << 16)
-  v = v | (b7 << 8)
-  v = v | b8
-  return v
+    local ok, decoded = pcall(base58.decode, s)
+    if not ok or #decoded == 0 then
+        core.Warning("base58_to_bytes: bad input [" .. tostring(s) .. "]")
+        return nil
+    end
+    return decoded
 end
 
-local function xor_distance_int(a, b)
-    return a ~ b  -- Lua 5.3 原生按位异或
-end
-
+-- 对整个哈希做按字节 XOR，返回与输入等长（左补零对齐）的距离字节串
 local function calculate_distance(a, b)
-    local a_int = base58_prefix_to_int64(a)
-    local b_int = base58_prefix_to_int64(b)
-    if not a_int or not b_int then return nil end
-    return xor_distance_int(a_int, b_int)
+    local a_bytes = base58_to_bytes(a)
+    local b_bytes = base58_to_bytes(b)
+    if not a_bytes or not b_bytes then return nil end
+
+    local len = math.max(#a_bytes, #b_bytes)
+    local out = {}
+    for i = 1, len do
+        local ai = i - (len - #a_bytes)
+        local bi = i - (len - #b_bytes)
+        local av = ai >= 1 and a_bytes:byte(ai) or 0
+        local bv = bi >= 1 and b_bytes:byte(bi) or 0
+        out[i] = string.char(av ~ bv)
+    end
+    return table.concat(out)
+end
+
+-- 距离字节串按大端无符号整数比较（即字符串逐字节字典序比较）
+local function distance_less(a, b)
+    if #a ~= #b then
+        local len = math.max(#a, #b)
+        a = string.rep("\0", len - #a) .. a
+        b = string.rep("\0", len - #b) .. b
+    end
+    for i = 1, #a do
+        local av = a:byte(i)
+        local bv = b:byte(i)
+        if av ~= bv then
+            return av < bv
+        end
+    end
+    return false
+end
+
+local function bytes_to_hex(s)
+    return (s:gsub(".", function(c)
+        return string.format("%02x", c:byte())
+    end))
 end
 
 local function find_closest_backend(txn, last_hash, all_backends)
@@ -284,10 +304,10 @@ local function find_closest_backend(txn, last_hash, all_backends)
         if distance ~= nil then
             txn:Info("Distance from last_hash <" .. last_hash ..
                      "> to backend_id <" .. backend_id ..
-                     "> is " .. tostring(distance))
+                     "> is " .. bytes_to_hex(distance))
 
-            -- 使用无符号比较：math.ult(m, n) 表示 m < n
-            if closest_distance == nil or math.ult(distance, closest_distance) then
+            -- 比较完整哈希的 XOR 距离（大端无符号）
+            if closest_distance == nil or distance_less(distance, closest_distance) then
                 closest_distance = distance
                 closest_backend = backend_name
             end
@@ -299,7 +319,7 @@ local function find_closest_backend(txn, last_hash, all_backends)
 
     txn:Info("Closest backend for last_hash <" .. last_hash ..
              "> is <" .. tostring(closest_backend) ..
-             "> with distance " .. tostring(closest_distance))
+             "> with distance " .. (closest_distance and bytes_to_hex(closest_distance) or "nil"))
 
     return closest_backend
 end

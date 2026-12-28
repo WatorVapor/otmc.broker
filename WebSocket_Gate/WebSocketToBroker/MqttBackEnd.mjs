@@ -181,9 +181,8 @@ function base58Decode(str) {
     return out;
 }
 
-// 对齐 Lua 的 base58_prefix_to_int64：
-// 解码后取前 8 字节，大端拼成 64 位无符号整数；不足 8 字节返回 null
-function base58PrefixToInt64(s) {
+// 对齐 Lua 的 base58_to_bytes：解码 Base58 得到完整哈希字节串
+function base58ToBytes(s) {
     if (!s) return null;
     let decoded;
     try {
@@ -191,23 +190,46 @@ function base58PrefixToInt64(s) {
     } catch (e) {
         return null;
     }
-    if (decoded.length < 8) {
-        console.warn(`[MqttBackEnd] base58PrefixToInt64: bad input <${s}>`);
+    if (decoded.length === 0) {
+        console.warn(`[MqttBackEnd] base58ToBytes: bad input <${s}>`);
         return null;
     }
-    let v = 0n;
-    for (let i = 0; i < 8; i++) {
-        v = (v << 8n) | BigInt(decoded[i]);
-    }
-    return v;
+    return decoded;
 }
 
-// 对齐 Lua 的 calculate_distance / xor_distance_int
+// 对齐 Lua 的 calculate_distance：对整个哈希做按字节 XOR，
+// 返回与输入等长（左补零对齐）的距离字节串
 function calculateDistance(a, b) {
-    const ai = base58PrefixToInt64(a);
-    const bi = base58PrefixToInt64(b);
-    if (ai === null || bi === null) return null;
-    return ai ^ bi; // BigInt 均为非负，等价于无符号 XOR
+    const aBytes = base58ToBytes(a);
+    const bBytes = base58ToBytes(b);
+    if (aBytes === null || bBytes === null) return null;
+    const len = Math.max(aBytes.length, bBytes.length);
+    const out = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+        const ai = i - (len - aBytes.length);
+        const bi = i - (len - bBytes.length);
+        const av = ai >= 0 ? aBytes[ai] : 0;
+        const bv = bi >= 0 ? bBytes[bi] : 0;
+        out[i] = av ^ bv;
+    }
+    return out;
+}
+
+// 距离字节串按大端无符号整数比较（逐字节字典序）
+function distanceLess(a, b) {
+    const len = Math.max(a.length, b.length);
+    for (let i = 0; i < len; i++) {
+        const ai = i - (len - a.length);
+        const bi = i - (len - b.length);
+        const av = ai >= 0 ? a[ai] : 0;
+        const bv = bi >= 0 ? b[bi] : 0;
+        if (av !== bv) return av < bv;
+    }
+    return false;
+}
+
+function distanceToHex(bytes) {
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 // ------------------------------------------------------------
@@ -237,11 +259,11 @@ const matchBackendById = (peerId) => {
         }
 
         console.log(
-            `[MqttBackEnd] distance peerId=<${peerId}> backendId=<${backendId}> = ${distance}`
+            `[MqttBackEnd] distance peerId=<${peerId}> backendId=<${backendId}> = ${distanceToHex(distance)}`
         );
 
-        // BigInt 非负比较，等价于 Lua 的 math.ult(distance, closest_distance)
-        if (closestDistance === null || distance < closestDistance) {
+        // 比较完整哈希的 XOR 距离（大端无符号）
+        if (closestDistance === null || distanceLess(distance, closestDistance)) {
             closestDistance = distance;
             closestBackend = backendId;
         }
@@ -251,7 +273,7 @@ const matchBackendById = (peerId) => {
         '[MqttBackEnd] matchBackendById closest backend:=<',
         closestBackend,
         '> distance:=<',
-        closestDistance === null ? null : closestDistance.toString(),
+        closestDistance === null ? null : distanceToHex(closestDistance),
         '>'
     );
 

@@ -53,4 +53,6 @@ opencode run  修改包名拼写错误otmc-dashboard-space-servicee
 opencode run  修改这个问题 dynamic-backend 只增不删，下线节点会一直是路由候选；nodeId 已存在时地址变更不写入
 ```
 
-
+```bash
+opencode run  修改DHT动态路由的逻辑，不要值比较64位的nodeId，而是比较nodeId的hash值整体
+```

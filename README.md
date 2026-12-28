@@ -271,8 +271,8 @@ this extension yet.
   `tcp-request content lua.match_backend_by_dht`.
 - `lua/mqtt_route.lua` hashes the public key of every certificate presented
   (leaf first, then the chain as sent), takes the **last** hash, and selects the
-  `mqtt_backend_<nodeId>` with the smallest XOR distance. Distance compares only
-  the first eight decoded Base58 bytes.
+  `mqtt_backend_<nodeId>` with the smallest XOR distance. Distance is computed
+  over the entire Base58-decoded hash value.
 - `Nodejs_Broker/redis_config.mjs` derives `nodeId` as Base58 of SHA-256 over
   the SPKI PEM of `internal_cert/internal-server.crt`. That same value is the
   HAProxy backend suffix and the Valkey key suffix.
@@ -305,7 +305,7 @@ Sec-WebSocket-Protocol: mqtt, auth.<base64url token>, cert-leaf.<base64url DER>,
   returned by authentication rather than unverified subprotocol certificates.
 - `MqttBackEnd.mjs` reads all `mqtt_backend_*.cfg` files from
   `/usr/local/etc/haproxy/backends` at startup and selects the backend with the
-  smallest XOR distance over the first eight decoded Base58 bytes.
+  smallest XOR distance over the entire decoded Base58 hash.
 - `MqttProxy.mjs` opens a TCP/TLS connection to the selected backend's first
   `server` entry and relays raw WebSocket binary frames in both directions. For
   TLS backends it verifies the certificate chain against the configured CA and

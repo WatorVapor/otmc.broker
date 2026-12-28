@@ -201,7 +201,7 @@ Setup 页面还会把 MQTT ACL 规则模板作为证书扩展 OID `1.3.6.1.4.1.9
 ## 路由与服务发现
 
 - `HAProxy_Gate/haproxy.cfg` 在 `:::8883` 上终止客户端 mTLS，并运行 `tcp-request content lua.match_backend_by_dht`。
-- `lua/mqtt_route.lua` 对呈现的每张证书（leaf 在前，然后是按发送顺序的链）的公钥做哈希，取**最后一个**哈希，并选择 XOR 距离最小的 `mqtt_backend_<nodeId>`。距离只比较解码后的 Base58 的前八个字节。
+- `lua/mqtt_route.lua` 对呈现的每张证书（leaf 在前，然后是按发送顺序的链）的公钥做哈希，取**最后一个**哈希，并选择 XOR 距离最小的 `mqtt_backend_<nodeId>`。距离基于解码后的完整 Base58 哈希值计算。
 - `Nodejs_Broker/redis_config.mjs` 将 `nodeId` 推导为对 `internal_cert/internal-server.crt` 的 SPKI PEM 做 SHA-256 后的 Base58。同一个值也是 HAProxy 后端后缀和 Valkey key 后缀。
 - `Nodejs_Broker/config.mjs` 将 `config.mqtt`（`host`、`port`）通告到 Valkey。`HAProxy_Gate/dynamic-backend/` 读取这些记录，写入 `HAProxy_Gate/backends/mqtt_backend_<nodeId>.cfg`，然后重载 HAProxy。
 - HAProxy 后端文件是事实来源。通过运行时 API（`socat ... add backend/server`）添加的后端会在下一次重载时丢失。
@@ -217,7 +217,7 @@ Sec-WebSocket-Protocol: mqtt, auth.<base64url token>, cert-leaf.<base64url DER>,
 - `CertAuth.mjs` 解析 `auth.<base64url(json)>` 和 `cert-<label>.<base64url(der)>` 子协议。token 包含 `alg: ECDSA-P384-SHA384`、`ts`、`cid`、`payload`（`<cid>|<ts>`）、`sig` 和 DER 链。
 - 它使用 `client_cert/client-root.crt` 和 `client_cert/ca_inter_bundle.crt` 中的信任锚重建链，检查证书有效期和链接，验证针对 `payload` 的 ECDSA P-384/SHA-384 签名，并拒绝与当前时间相差超过五分钟的时间戳。已接受的 token 会记录在有界的进程内重放缓存中直到其时间戳窗口过期，因此同一 token 无法在同一进程中再次使用。
 - `calculateMqttBackendId()` 对最上级非自签中间证书的 SPKI DER 做 SHA-256 并 Base58 编码；它使用认证返回的证书链，而不是未校验的证书子协议。
-- `MqttBackEnd.mjs` 在启动时读取 `/usr/local/etc/haproxy/backends` 中的所有 `mqtt_backend_*.cfg` 文件，并选择解码后的 Base58 前八个字节 XOR 距离最小的后端。
+- `MqttBackEnd.mjs` 在启动时读取 `/usr/local/etc/haproxy/backends` 中的所有 `mqtt_backend_*.cfg` 文件，并选择解码后的完整 Base58 哈希 XOR 距离最小的后端。
 - `MqttProxy.mjs` 与所选后端的第一个 `server` 条目建立 TCP/TLS 连接，并在两个方向上转发原始 WebSocket 二进制帧。对于 TLS 后端，它使用配置的 CA 校验证书链，并检查对端证书推导出的 nodeId 是否与后端后缀匹配；只有在显式配置 `verify none` 时才关闭校验。
 
 ### 跨 broker 投递
