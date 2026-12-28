@@ -44,3 +44,7 @@ opencode run  Propose-zh.md 没有更新，在做一次刚才的更新
 ```bash
 opencode run  根据Propose-zh.md的新内容，修改 Propose-ja.md和 Propose.md
 ```
+
+```bash
+opencode run  修改包名拼写错误otmc-dashboard-space-servicee
+```

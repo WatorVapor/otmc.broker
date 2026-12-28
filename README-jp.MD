@@ -319,7 +319,7 @@ WebSocket_Gate:
 - バックエンド cfg ファイルはモジュールインポート時に一度だけ読み込まれます。`dynamic-backend` がバックエンドを追加した後はブリッジを再起動してください。`mqtt_backend_*.cfg` が 1 つも存在しない場合（クリーンチェックアウトには `empty.cfg` のみ）は起動時に例外が発生するため、ブリッジを起動するには少なくとも 1 つのバックエンドを検出する必要があります。
 - `CertAuth.mjs` のリプレイキャッシュはプロセス内のメモリ状態です。ブリッジを再起動するとクリアされ、複数のブリッジプロセス間では共有されません。
 - `server.mjs` には `your-secret-token` をチェックする未使用の `isValidToken()` があります。実際の認証は `auth.`/`cert-*` サブプロトコル検証です。
-- パッケージ名は `otmc-dashboard-space-servicee`（`Dashboard/SpaceService` と共有するコピー＆ペーストのスペルミス）で、その `npm test` スクリプトは終了コード 1 で終了します。
+- その `npm test` スクリプトは終了コード 1 で終了します。
 
 Dashboard / SpaceService:
 

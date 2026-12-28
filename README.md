@@ -499,8 +499,7 @@ WebSocket_Gate:
 - `server.mjs` contains an unused `isValidToken()` check for
   `your-secret-token`; real authentication is the `auth.`/`cert-*` subprotocol
   verification.
-- The package name is `otmc-dashboard-space-servicee` (copy/paste typo shared
-  with `Dashboard/SpaceService`), and its `npm test` script exits 1.
+- Its `npm test` script exits 1.
 
 Dashboard / SpaceService:
 

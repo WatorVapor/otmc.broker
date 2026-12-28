@@ -319,7 +319,7 @@ WebSocket_Gate：
 - 后端 cfg 文件只在模块导入时读取一次；`dynamic-backend` 添加后端后需要重启桥接。如果不存在任何 `mqtt_backend_*.cfg`（干净检出只有 `empty.cfg`），启动会抛出错误，因此桥接需要至少发现一个后端才能启动。
 - `CertAuth.mjs` 中的重放缓存是进程内内存状态；重启桥接会清空它，多个桥接进程之间也不共享。
 - `server.mjs` 包含一个未使用的 `isValidToken()` 检查 `your-secret-token`；真正的认证是 `auth.`/`cert-*` 子协议校验。
-- 包名是 `otmc-dashboard-space-servicee`（与 `Dashboard/SpaceService` 共用的复制粘贴拼写错误），其 `npm test` 脚本以退出码 1 结束。
+- 其 `npm test` 脚本以退出码 1 结束。
 
 Dashboard / SpaceService：
 
