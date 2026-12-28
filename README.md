@@ -52,7 +52,6 @@ published container ports.
 | `WebSocket_Gate/` | WebSocket-to-MQTT bridge with token/certificate verification and cert-hash backend selection | Active |
 | `CXX_Broker/` | C++26/`async_mqtt` prototype | Prototype, not in compose |
 | `OutTest/client_mtls/` | End-to-end reference/test MQTT clients | Reference |
-| `test/client_mtls/` | Older end-to-end reference MQTT client | Reference, deprecated |
 
 ## Repository layout
 
@@ -64,7 +63,6 @@ ValKey-Cluster/                Per-host Valkey TLS cluster deployments
 Dashboard/                     nginx + static www + SpaceService
 WebSocket_Gate/                WebSocket bridge + nginx gate
 OutTest/client_mtls/           mTLS MQTT reference/test clients
-test/client_mtls/              Older mTLS MQTT reference client
 CXX_Broker/                    C++26 prototype
 docker-compose.yml             Core ingress stack
 AGENTS.md                      Operational notes for coding agents
@@ -92,7 +90,7 @@ and has an ignored `package-lock.json`.
 ### 1. Start the core ingress
 
 ```bash
-docker compose up -d --build --no-deps haproxy nginx-broker
+docker compose up -d --build --no-deps haproxy mqtt-broker-terminator
 ```
 
 Use `--no-deps`. `haproxy` declares `depends_on: mqtt-broker-nodejs`, and the
@@ -141,11 +139,11 @@ docker compose -f Dashboard/docker-compose.yml up -d
 
 The compose stack defines `dash-nginx` and `dash-space` (SpaceService). nginx
 serves `Dashboard/www` over HTTPS and HTTP/3 on `:10443` and proxies
-`/api/v1/space/*` to `space.api.sock`. `dash-space` runs `node ./server.mjs`
-without running `npm install`, so on a clean checkout it exits if
-`node_modules` is missing. It also mounts `client_cert` read-only, so signing
-can fail if `openssl` needs to create or update the CA serial file. For
-signing, the helper is recommended because it mounts `client_cert` read-write:
+`/api/v1/space/*` to `space.api.sock`. `dash-space` mounts `client_cert`
+read-write (so `openssl` can update the CA serial file) and runs
+`npm install --omit=dev` on first start if `node_modules/express` is missing
+before starting `node ./server.mjs`. For interactive development, the helper
+is still available:
 
 ```bash
 cd Dashboard/SpaceService
@@ -223,7 +221,7 @@ authentication:
    requires a trusted self-signed root, verifies expiry and each link, and
    requires the last certificate to be the supplied leaf.
 5. For each challenge, the broker checks that `challenge` matches the pending
-   value for that client, that the timestamp is within one minute of now, and
+   value for that client, that the timestamp is within five minutes of now, and
    that the signature verifies over the exact
    `JSON.stringify({challenge,timeStamp})` bytes. `keyAddress` is Base58 of
    SHA-256 over the signer certificate's SPKI DER. Only keys that actually
@@ -235,10 +233,7 @@ clients. `index.js` hardcodes `mqtts://mqtt-edge.wator.xyz:8883` and reads
 `./client_cert/client-space-leaf.key`; `follower.js` reads the checked-in
 `client-follower-leaf.{crt,key}` and `server-root.crt`. Use
 `OutTest/client_mtls/tc-lua_client_certs.bash` to run them with the host
-certificate directories mounted. `test/client_mtls/index.js` is the older
-reference client; it hardcodes `mqtt-broker-local10001.wator.xyz:8883` and reads
-`./client_cert/{client.space.chain.crt,client-space-leaf.key}` plus
-`./server_cert/server-root.crt`.
+certificate directories mounted.
 
 ### ACLs
 
@@ -303,13 +298,19 @@ Sec-WebSocket-Protocol: mqtt, auth.<base64url token>, cert-leaf.<base64url DER>,
   `client_cert/client-root.crt` and `client_cert/ca_inter_bundle.crt`, checks
   certificate validity and links, verifies the ECDSA P-384/SHA-384 signature
   over `payload`, and rejects timestamps more than five minutes from now.
+  Accepted tokens are recorded in a bounded in-memory replay cache until their
+  timestamp window expires, so a token cannot be reused in the same process.
 - `calculateMqttBackendId()` hashes the SPKI DER of the top non-self-signed
-  intermediate certificate with SHA-256 and Base58-encodes it.
+  intermediate certificate with SHA-256 and Base58-encodes it, using the chain
+  returned by authentication rather than unverified subprotocol certificates.
 - `MqttBackEnd.mjs` reads all `mqtt_backend_*.cfg` files from
   `/usr/local/etc/haproxy/backends` at startup and selects the backend with the
   smallest XOR distance over the first eight decoded Base58 bytes.
 - `MqttProxy.mjs` opens a TCP/TLS connection to the selected backend's first
-  `server` entry and relays raw WebSocket binary frames in both directions.
+  `server` entry and relays raw WebSocket binary frames in both directions. For
+  TLS backends it verifies the certificate chain against the configured CA and
+  checks that the peer certificate's derived nodeId matches the backend suffix;
+  `verify none` disables verification only when explicitly configured.
 
 ### Cross-broker delivery
 
@@ -452,15 +453,13 @@ Broker process:
   (no subscription existed).
 - Forwarded publishes always go out at QoS 0. QoS 2 is incomplete: `PUBREC` is
   sent, but `PUBREL`/`PUBCOMP` are never handled.
-- `handleAuth()` checks `challengeHash.length === 0` on a `Set`, so an empty
-  verified-challenge set is not rejected. The tests lock this current behavior.
 - `ClientSession` creates its parser without `protocolVersion: 5`, so a
   standalone AUTH packet can be rejected by `mqtt-packet`; CONNECT still parses.
 - `ClientTopic.getSubscriptions()` returns only exact-topic subscribers when an
   exact subscription exists, so wildcard subscribers miss messages in that
   case. Overlapping wildcard patterns can deliver duplicates, and a shorter
   literal subscription is treated as a prefix match. Cross-broker delivery uses
-  the same method.
+  the same method, though it deduplicates client IDs before writing.
 - `ClientAcl`, `ClientTopic`, and `ClientCollector` store state in module-level
   maps. Separate instances share it.
 - `ClientSession.delete()` catches cleanup errors and logs them, so a failed
@@ -474,7 +473,9 @@ HAProxy:
 
 - `dynamic-backend` only adds backends. `deleteBackend()` exists but is never
   called. A decommissioned node keeps its `mqtt_backend_*.cfg` and remains a
-  routing candidate until the file is removed and HAProxy is reloaded.
+  routing candidate until the file is removed and HAProxy is reloaded. A nodeId
+  that already exists in HAProxy is skipped, so an endpoint address change for
+  the same node is not written to its cfg.
 - `mqtt_route.lua`'s `REDIS_HOST`/`REDIS_PORT` constants
   (`127.0.0.1:16379`) are unused and stale. Routing only sees backends currently
   in `core.backends`.
@@ -484,14 +485,17 @@ HAProxy:
   no Docker socket or CLI.
 - `backend_redis.mjs` and `pubsub_redis.mjs` each create their own Valkey
   cluster connection and both subscribe to `otmc:broker:endpoint:update`, so
-  endpoint refreshes are processed twice.
+  each endpoint update causes two Redis reads; only the `pubsub_redis.mjs`
+  callback runs the HAProxy sync.
 
 WebSocket_Gate:
 
 - Backend cfg files are read once at module import; restart the bridge after
-  `dynamic-backend` adds a backend.
-- The missing-subprotocol branch in `ClientSession.mjs` calls an undefined `cb`
-  instead of `done`.
+  `dynamic-backend` adds a backend. Startup throws if no
+  `mqtt_backend_*.cfg` exists (a clean checkout only has `empty.cfg`), so the
+  bridge requires at least one discovered backend to start.
+- The replay cache in `CertAuth.mjs` is in-memory and per process; a bridge
+  restart clears it, and multiple bridge processes do not share it.
 - `server.mjs` contains an unused `isValidToken()` check for
   `your-secret-token`; real authentication is the `auth.`/`cert-*` subprotocol
   verification.
@@ -500,13 +504,13 @@ WebSocket_Gate:
 
 Dashboard / SpaceService:
 
-- The compose `dash-space` service mounts `client_cert` read-only; signing can
-  fail if `openssl` needs to write the CA serial file. Use the helper for
-  signing.
+- PoW challenges are stored in an in-memory per-process map; a restart drops
+  outstanding challenges and multiple SpaceService processes would not share
+  them.
 - `authenticateBearer` is a no-op and `SIGN_TOKEN` is unused; do not expose the
-  signing API beyond the local nginx.
-- `npm run dev` deletes the socket before starting; a crash can leave a stale
-  socket until the next start.
+  signing API beyond the local nginx. PoW is abuse protection, not authentication.
+- `npm run dev` and `server.mjs` remove the socket path before listening; a
+  crash can leave a stale socket until the next start.
 - The nginx container needs `/watorvapor/ecdsa-cert/certbot/etc` on the host.
 - `Dashboard/www` is committed and served directly; there is no build step.
 
@@ -515,9 +519,9 @@ Tests:
 - `Nodejs_Broker/test/index.mjs` is only a UDS smoke test. It connects to
   `mqtt+unix:///var/run/otmc/mqtt.sock` without the `certchain` AUTH exchange,
   so it never reaches a successful CONNACK.
-- The manual smoke/reference clients under `Nodejs_Broker/test`,
-  `test/client_mtls`, and `OutTest/client_mtls` have their own `package.json`;
-  run `npm install` there before running them.
+- The manual smoke/reference clients under `Nodejs_Broker/test` and
+  `OutTest/client_mtls` have their own `package.json`; run `npm install` there
+  before running them.
 - `Nodejs_Broker/test/README.md`, `HAProxy_Gate/dynamic-backend/test/README.md`,
   and `Dashboard/SpaceService/test/README.md` document the mocked modules and
   behavior locked in by the tests.

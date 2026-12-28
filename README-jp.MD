@@ -47,7 +47,6 @@ flowchart TD
 | `WebSocket_Gate/` | token/証明書検証と証明書ハッシュによるバックエンド選択を備えた WebSocket-to-MQTT ブリッジ | 有効 |
 | `CXX_Broker/` | C++26/`async_mqtt` プロトタイプ | プロトタイプ、compose 未組み込み |
 | `OutTest/client_mtls/` | エンドツーエンドの参照/テスト MQTT クライアント | リファレンス |
-| `test/client_mtls/` | 古いエンドツーエンド参照 MQTT クライアント | リファレンス、非推奨 |
 
 ## リポジトリ構成
 
@@ -59,7 +58,6 @@ ValKey-Cluster/                ホスト別 Valkey TLS クラスタデプロイ
 Dashboard/                     nginx + 静的 www + SpaceService
 WebSocket_Gate/                WebSocket ブリッジ + nginx ゲート
 OutTest/client_mtls/           mTLS MQTT 参照/テストクライアント
-test/client_mtls/              古い mTLS MQTT 参照クライアント
 CXX_Broker/                    C++26 プロトタイプ
 docker-compose.yml             コアイングレススタック
 AGENTS.md                      コーディングエージェント向け運用ノート
@@ -80,7 +78,7 @@ AGENTS.md                      コーディングエージェント向け運用�
 ### 1. コアイングレスを起動
 
 ```bash
-docker compose up -d --build --no-deps haproxy nginx-broker
+docker compose up -d --build --no-deps haproxy mqtt-broker-terminator
 ```
 
 `--no-deps` を使用してください。`haproxy` は `depends_on: mqtt-broker-nodejs` を宣言していますが、コミットされている `mqtt-broker-nodejs` サービスは `npm install` を実行せずに `node ./index.mjs` を実行するため、クリーンなチェックアウトでは `node_modules` がなくて終了します。素の `docker compose up -d` は実行しないでください。壊れている `mqtt-broker-nodejs`、`haproxy-syncbackend`、および古い `valkey` サービスも起動してしまいます。
@@ -115,7 +113,7 @@ node index.mjs
 docker compose -f Dashboard/docker-compose.yml up -d
 ```
 
-この compose スタックは `dash-nginx` と `dash-space`（SpaceService）を定義します。nginx は `Dashboard/www` を HTTPS と HTTP/3 で `:10443` 上に提供し、`/api/v1/space/*` を `space.api.sock` へプロキシします。`dash-space` は `npm install` を実行せずに `node ./server.mjs` を実行するため、クリーンなチェックアウトでは `node_modules` がなければ終了します。また `client_cert` を読み取り専用でマウントするため、`openssl` が CA シリアルファイルを作成または更新する必要がある場合は署名に失敗することがあります。署名には、`client_cert` を読み書き可能でマウントするヘルパーを推奨します:
+この compose スタックは `dash-nginx` と `dash-space`（SpaceService）を定義します。nginx は `Dashboard/www` を HTTPS と HTTP/3 で `:10443` 上に提供し、`/api/v1/space/*` を `space.api.sock` へプロキシします。`dash-space` は `client_cert` を読み書き可能でマウントし（`openssl` が CA シリアルファイルを更新できるようにするため）、初回起動時に `node_modules/express` がなければ `npm install --omit=dev` を実行してから `node ./server.mjs` を起動します。対話型開発には引き続きヘルパーを使用できます:
 
 ```bash
 cd Dashboard/SpaceService
@@ -176,9 +174,9 @@ TLS クライアント証明書は `HAProxy_Gate` で終端されますが、認
    ```
 
 4. ブローカーは `cert` の最初の PEM をリーフとして扱い、設定された信頼ルートと中間証明書バンドルを使ってルート優先でチェーンを再構築します。信頼された自己署名ルートを要求し、有効期限と各リンクを検証し、最後の証明書が提供されたリーフであることを要求します。
-5. 各チャレンジについて、ブローカーは `challenge` がそのクライアントの保留中の値と一致すること、タイムスタンプが現在時刻から 1 分以内であること、署名が正確な `JSON.stringify({challenge,timeStamp})` バイトに対して有効であることを確認します。`keyAddress` は署名者証明書の SPKI DER に対する SHA-256 の Base58 です。実際にチャレンジに署名したキーのみが署名者として扱われます。
+5. 各チャレンジについて、ブローカーは `challenge` がそのクライアントの保留中の値と一致すること、タイムスタンプが現在時刻から 5 分以内であること、署名が正確な `JSON.stringify({challenge,timeStamp})` バイトに対して有効であることを確認します。`keyAddress` は署名者証明書の SPKI DER に対する SHA-256 の Base58 です。実際にチャレンジに署名したキーのみが署名者として扱われます。
 
-`OutTest/client_mtls/index.js` と `follower.js` が現在の参照/テストクライアントです。`index.js` は `mqtts://mqtt-edge.wator.xyz:8883` をハードコードし、`./server_cert/server-root.crt`、`./client_cert/client.space.chain.ca.crt`、`./client_cert/client-space-leaf.key` を読み込みます。`follower.js` はチェックイン済みの `client-follower-leaf.{crt,key}` と `server-root.crt` を読み込みます。ホストの証明書ディレクトリをマウントして実行するには `OutTest/client_mtls/tc-lua_client_certs.bash` を使用してください。`test/client_mtls/index.js` は古い参照クライアントで、`mqtt-broker-local10001.wator.xyz:8883` をハードコードし、`./client_cert/{client.space.chain.crt,client-space-leaf.key}` と `./server_cert/server-root.crt` を読み込みます。
+`OutTest/client_mtls/index.js` と `follower.js` が現在の参照/テストクライアントです。`index.js` は `mqtts://mqtt-edge.wator.xyz:8883` をハードコードし、`./server_cert/server-root.crt`、`./client_cert/client.space.chain.ca.crt`、`./client_cert/client-space-leaf.key` を読み込みます。`follower.js` はチェックイン済みの `client-follower-leaf.{crt,key}` と `server-root.crt` を読み込みます。ホストの証明書ディレクトリをマウントして実行するには `OutTest/client_mtls/tc-lua_client_certs.bash` を使用してください。
 
 ### ACL
 
@@ -217,10 +215,10 @@ Sec-WebSocket-Protocol: mqtt, auth.<base64url token>, cert-leaf.<base64url DER>,
 ```
 
 - `CertAuth.mjs` は `auth.<base64url(json)>` と `cert-<label>.<base64url(der)>` サブプロトコルを解析します。トークンには `alg: ECDSA-P384-SHA384`、`ts`、`cid`、`payload`（`<cid>|<ts>`）、`sig`、DER チェーンが含まれます。
-- `client_cert/client-root.crt` と `client_cert/ca_inter_bundle.crt` の信頼アンカーまでチェーンを再構築し、証明書の有効性とリンクを確認し、`payload` に対する ECDSA P-384/SHA-384 署名を検証し、現在時刻から 5 分以上ずれたタイムスタンプを拒否します。
-- `calculateMqttBackendId()` は最上位の非自己署名中間証明書の SPKI DER を SHA-256 し、Base58 エンコードします。
+- `client_cert/client-root.crt` と `client_cert/ca_inter_bundle.crt` の信頼アンカーまでチェーンを再構築し、証明書の有効性とリンクを確認し、`payload` に対する ECDSA P-384/SHA-384 署名を検証し、現在時刻から 5 分以上ずれたタイムスタンプを拒否します。受け入れられたトークンはタイムスタンプウィンドウが切れるまで上限付きのプロセス内リプレイキャッシュに記録されるため、同じトークンは同一プロセス内で再利用できません。
+- `calculateMqttBackendId()` は最上位の非自己署名中間証明書の SPKI DER を SHA-256 し、Base58 エンコードします。認証で返されたチェーンを使用し、未検証の証明書サブプロトコルは使いません。
 - `MqttBackEnd.mjs` は起動時に `/usr/local/etc/haproxy/backends` のすべての `mqtt_backend_*.cfg` ファイルを読み込み、デコードされた Base58 の最初の 8 バイトの XOR 距離が最小のバックエンドを選択します。
-- `MqttProxy.mjs` は選択されたバックエンドの最初の `server` エントリへ TCP/TLS 接続を開き、生の WebSocket バイナリフレームを双方向にリレーします。
+- `MqttProxy.mjs` は選択されたバックエンドの最初の `server` エントリへ TCP/TLS 接続を開き、生の WebSocket バイナリフレームを双方向にリレーします。TLS バックエンドでは設定された CA で証明書チェーンを検証し、対端証明書から導出した nodeId がバックエンドのサフィックスと一致するかを確認します。検証を無効にするのは明示的に `verify none` が設定された場合のみです。
 
 ### クロスブローカー配信
 
@@ -301,9 +299,8 @@ Sec-WebSocket-Protocol: mqtt, auth.<base64url token>, cert-leaf.<base64url DER>,
 
 - retained メッセージ、永続化、will、オフラインセッションはありません。`UNSUBSCRIBE` はサポートされ、`UNSUBACK` 理由コード `0x00`（成功）または `0x11`（サブスクリプションが存在しない）を返します。
 - 転送されるパブリッシュは常に QoS 0 です。QoS 2 は不完全で、`PUBREC` は送信されますが `PUBREL`/`PUBCOMP` は処理されません。
-- `handleAuth()` は `Set` に対して `challengeHash.length === 0` をチェックするため、空の検証済みチャレンジ集合は拒否されません。テストはこの現在の挙動を固定しています。
 - `ClientSession` は `protocolVersion: 5` なしでパーサーを作成するため、単独の AUTH パケットは `mqtt-packet` に拒否される可能性があります。CONNECT は依然として解析されます。
-- `ClientTopic.getSubscriptions()` は完全一致トピックの購読者が存在する場合にその購読者のみを返すため、その場合ワイルドカード購読者はメッセージを見逃します。重複するワイルドカードパターンは重複配信を引き起こす可能性があり、短いリテラル購読はプレフィックス一致として扱われます。クロスブローカー配信も同じメソッドを使用します。
+- `ClientTopic.getSubscriptions()` は完全一致トピックの購読者が存在する場合にその購読者のみを返すため、その場合ワイルドカード購読者はメッセージを見逃します。重複するワイルドカードパターンは重複配信を引き起こす可能性があり、短いリテラル購読はプレフィックス一致として扱われます。クロスブローカー配信も同じメソッドを使用しますが、書き込み前にクライアント ID を重複排除します。
 - `ClientAcl`、`ClientTopic`、`ClientCollector` は状態をモジュールレベルのマップに保存します。別インスタンス間で共有されます。
 - `ClientSession.delete()` はクリーンアップエラーを捕捉してログに記録するため、クリーンアップ失敗がソケット close ハンドラから外へ投げられることはなくなりました。
 - `RedisConfig.getConfig()` はプレースホルダーで、定期的なエンドポイント更新タイマーはシャットダウン時にクリアされません。
@@ -311,31 +308,31 @@ Sec-WebSocket-Protocol: mqtt, auth.<base64url token>, cert-leaf.<base64url DER>,
 
 HAProxy:
 
-- `dynamic-backend` はバックエンドを追加するだけです。`deleteBackend()` は存在しますが呼ばれません。廃止されたノードは `mqtt_backend_*.cfg` を保持し、ファイルを削除して HAProxy をリロードするまでルーティング候補に残ります。
+- `dynamic-backend` はバックエンドを追加するだけです。`deleteBackend()` は存在しますが呼ばれません。廃止されたノードは `mqtt_backend_*.cfg` を保持し、ファイルを削除して HAProxy をリロードするまでルーティング候補に残ります。HAProxy に既に存在する nodeId はスキップされるため、同じノードのエンドポイントアドレス変更は cfg に書き込まれません。
 - `mqtt_route.lua` の `REDIS_HOST`/`REDIS_PORT` 定数（`127.0.0.1:16379`）は未使用で古くなっています。ルーティングは現在 `core.backends` にあるバックエンドのみを見ます。
 - 生成されたバックエンドファイルは `HAProxy_Gate/backends/.gitignore` で無視されます。決してコミットせず、`empty.cfg` のみを保持してください。
 - `haproxy-syncbackend` compose サービスは Docker ソケットも CLI もないため、HAProxy をリロードできません。
-- `backend_redis.mjs` と `pubsub_redis.mjs` はそれぞれ独自の Valkey クラスタ接続を作成し、両方が `otmc:broker:endpoint:update` を購読するため、エンドポイント更新が二重に処理されます。
+- `backend_redis.mjs` と `pubsub_redis.mjs` はそれぞれ独自の Valkey クラスタ接続を作成し、両方が `otmc:broker:endpoint:update` を購読するため、エンドポイント更新ごとに Redis 読み取りが 2 回発生します。HAProxy 同期を実行するのは `pubsub_redis.mjs` のコールバックのみです。
 
 WebSocket_Gate:
 
-- バックエンド cfg ファイルはモジュールインポート時に一度だけ読み込まれます。`dynamic-backend` がバックエンドを追加した後はブリッジを再起動してください。
-- `ClientSession.mjs` のサブプロトコル欠落ブランチは `done` ではなく未定義の `cb` を呼び出します。
+- バックエンド cfg ファイルはモジュールインポート時に一度だけ読み込まれます。`dynamic-backend` がバックエンドを追加した後はブリッジを再起動してください。`mqtt_backend_*.cfg` が 1 つも存在しない場合（クリーンチェックアウトには `empty.cfg` のみ）は起動時に例外が発生するため、ブリッジを起動するには少なくとも 1 つのバックエンドを検出する必要があります。
+- `CertAuth.mjs` のリプレイキャッシュはプロセス内のメモリ状態です。ブリッジを再起動するとクリアされ、複数のブリッジプロセス間では共有されません。
 - `server.mjs` には `your-secret-token` をチェックする未使用の `isValidToken()` があります。実際の認証は `auth.`/`cert-*` サブプロトコル検証です。
 - パッケージ名は `otmc-dashboard-space-servicee`（`Dashboard/SpaceService` と共有するコピー＆ペーストのスペルミス）で、その `npm test` スクリプトは終了コード 1 で終了します。
 
 Dashboard / SpaceService:
 
-- compose の `dash-space` サービスは `client_cert` を読み取り専用でマウントします。`openssl` が CA シリアルファイルを書き込む必要がある場合、署名に失敗することがあります。署名にはヘルパーを使用してください。
-- `authenticateBearer` は no-op で `SIGN_TOKEN` は未使用です。署名 API をローカル nginx の外へ公開しないでください。
-- `npm run dev` は起動前にソケットを削除します。クラッシュすると次回起動まで古いソケットが残ることがあります。
+- PoW チャレンジはプロセス内のメモリマップに保存されます。再起動すると未完了のチャレンジは失われ、複数の SpaceService プロセス間でも共有されません。
+- `authenticateBearer` は no-op で `SIGN_TOKEN` は未使用です。署名 API をローカル nginx の外へ公開しないでください。PoW は悪用対策であり認証ではありません。
+- `npm run dev` と `server.mjs` はリッスン前にソケットパスを削除します。クラッシュすると次回起動まで古いソケットが残ることがあります。
 - nginx コンテナはホスト上に `/watorvapor/ecdsa-cert/certbot/etc` が必要です。
 - `Dashboard/www` はコミット済みで直接提供されます。ビルドステップはありません。
 
 テスト:
 
 - `Nodejs_Broker/test/index.mjs` は UDS スモークテストにすぎません。`certchain` AUTH 交換なしで `mqtt+unix:///var/run/otmc/mqtt.sock` に接続するため、成功した CONNACK には到達しません。
-- `Nodejs_Broker/test`、`test/client_mtls`、`OutTest/client_mtls` の手動スモーク/参照クライアントには独自の `package.json` があります。実行前にそこで `npm install` を実行してください。
+- `Nodejs_Broker/test`、`OutTest/client_mtls` の手動スモーク/参照クライアントには独自の `package.json` があります。実行前にそこで `npm install` を実行してください。
 - `Nodejs_Broker/test/README.md`、`HAProxy_Gate/dynamic-backend/test/README.md`、`Dashboard/SpaceService/test/README.md` がモックされるモジュールとテストで固定された挙動を説明しています。
 
 ## プロトタイプと計画中の作業

@@ -10,7 +10,7 @@ Client mTLS `:8883` -> `HAProxy_Gate` -> `Nginx_Broker` TLS `:18883` -> `Nodejs_
 
 - `Nodejs_Broker/` is the real MQTT 5 server. It uses `mqtt-packet` directly, not a broker library: `client_session.mjs` handles CONNECT/AUTH/PUBLISH/SUBSCRIBE/PINGREQ/DISCONNECT. No retained messages, persistence, wills, offline sessions, or UNSUBSCRIBE handling; forwarded publishes go out at QoS 0.
 - **Delivery is local to one broker process.** `client_session.mjs` forwards only to the `ClientCollector`/`ClientTopic` maps in that process; Valkey is used only to advertise endpoints. HAProxy routes each connection by its certificate chain, not by topic, so clients that land on different backends do not see each other's messages.
-- Auth is MQTT 5 enhanced auth, not just TLS: CONNECT -> AUTH `0x18` with method `certchain` -> client returns `{cert, challenges:[{data:{challenge,timeStamp},signature,algorithm,keyAddress}]}`. The broker treats the first PEM in `cert` as the leaf, rebuilds the chain root-first, and requires a trusted root; `challenge` must match the value from the preceding AUTH, and the signature is over the exact `JSON.stringify({challenge,timeStamp})` bytes, timestamped within 1 minute. `keyAddress` is Base58 of SHA-256 over a signer cert's SPKI DER. `test/client_mtls/index.js` is the reference client.
+- Auth is MQTT 5 enhanced auth, not just TLS: CONNECT -> AUTH `0x18` with method `certchain` -> client returns `{cert, challenges:[{data:{challenge,timeStamp},signature,algorithm,keyAddress}]}`. The broker treats the first PEM in `cert` as the leaf, rebuilds the chain root-first, and requires a trusted root; `challenge` must match the value from the preceding AUTH, and the signature is over the exact `JSON.stringify({challenge,timeStamp})` bytes, timestamped within 1 minute. `keyAddress` is Base58 of SHA-256 over a signer cert's SPKI DER. `OutTest/client_mtls/index.js` is the reference client.
 - `HAProxy_Gate/` terminates client certificates; `lua/mqtt_route.lua` picks the `mqtt_backend_<nodeId>` with the smallest XOR distance between the last cert in the presented chain (leaf first, then chain order, so the root-most cert sent) and the backend ID. `base58_prefix_to_int64` compares only the first 8 decoded bytes.
 - `Nodejs_Broker/redis_config.mjs` derives `nodeId` as Base58 of SHA-256 over the SPKI PEM of `internal_cert/internal-server.crt`. That same ID is the HAProxy backend suffix and the DHT key.
 - `Nodejs_Broker/config.mjs` advertises `config.mqtt` (`host`/`port`) into Valkey; `HAProxy_Gate/dynamic-backend/` reads `otmc:broker:store:endpoints` plus `otmc:broker:store:endpoint:<nodeId>` (pub/sub `otmc:broker:endpoint:update`), writes `HAProxy_Gate/backends/mqtt_backend_<nodeId>.cfg`, then reloads HAProxy.
@@ -59,11 +59,10 @@ cd dashboard/SpaceService && ./run.x.bash   # interactive shell
 npm install && npm run dev                  # inside the shell
 ```
 
-Node is often unavailable on the host. Use the `run.x.bash` helpers, which run `node:26` with the required cert/socket mounts. Run each helper from its own directory — they mount `$(pwd)` and relative paths such as `../backends`, and they open an interactive shell. `test/client_mtls/tc-lua_client_certs.bash` uses `node:24` and mounts the host cert dirs over its gitignored `client_cert/` and `server_cert/`.
+Node is often unavailable on the host. Use the `run.x.bash` helpers, which run `node:26` with the required cert/socket mounts. Run each helper from its own directory — they mount `$(pwd)` and relative paths such as `../backends`, and they open an interactive shell.
 
 Manual checks:
 - `Nodejs_Broker/test/index.mjs` is only a UDS smoke test: it connects to `mqtt+unix:///var/run/otmc/mqtt.sock` without the `certchain` AUTH exchange, so it never reaches a successful CONNACK.
-- `test/client_mtls/index.js` is the end-to-end reference client. It hardcodes `mqtt-broker-local10001.wator.xyz:8883` and reads `./client_cert/{client.space.chain.crt,client-space-leaf.key}` plus `./server_cert/server-root.crt`.
 - The test dirs have their own `package.json` (`mqtt` is not in the broker's manifest); run `npm install` there before `node ...`.
 - `HAProxy_Gate/README.md` has `openssl s_client` and `socat` admin-socket commands; `Nginx_Broker/README.md` has internal TLS checks on `:18883`.
 

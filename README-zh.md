@@ -47,7 +47,6 @@ flowchart TD
 | `WebSocket_Gate/` | 带 token/证书校验和证书哈希后端选择的 WebSocket-to-MQTT 桥接 | 活跃 |
 | `CXX_Broker/` | C++26/`async_mqtt` 原型 | 原型，未纳入 compose |
 | `OutTest/client_mtls/` | 端到端参考/测试 MQTT 客户端 | 参考 |
-| `test/client_mtls/` | 较旧的端到端参考 MQTT 客户端 | 参考，已弃用 |
 
 ## 仓库布局
 
@@ -59,7 +58,6 @@ ValKey-Cluster/                按主机区分的 Valkey TLS 集群部署
 Dashboard/                     nginx + 静态 www + SpaceService
 WebSocket_Gate/                WebSocket 桥接 + nginx 网关
 OutTest/client_mtls/           mTLS MQTT 参考/测试客户端
-test/client_mtls/              较旧的 mTLS MQTT 参考客户端
 CXX_Broker/                    C++26 原型
 docker-compose.yml             核心入口栈
 AGENTS.md                      面向编码代理的运维说明
@@ -80,7 +78,7 @@ AGENTS.md                      面向编码代理的运维说明
 ### 1. 启动核心入口
 
 ```bash
-docker compose up -d --build --no-deps haproxy nginx-broker
+docker compose up -d --build --no-deps haproxy mqtt-broker-terminator
 ```
 
 使用 `--no-deps`。`haproxy` 声明了 `depends_on: mqtt-broker-nodejs`，而提交的 `mqtt-broker-nodejs` 服务直接运行 `node ./index.mjs` 而不执行 `npm install`，因此在干净检出中会因为缺少 `node_modules` 而退出。不要运行裸的 `docker compose up -d`：它还会启动损坏的 `mqtt-broker-nodejs`、`haproxy-syncbackend` 以及过时的 `valkey` 服务。
@@ -115,7 +113,7 @@ node index.mjs
 docker compose -f Dashboard/docker-compose.yml up -d
 ```
 
-该 compose 栈定义了 `dash-nginx` 和 `dash-space`（SpaceService）。nginx 通过 HTTPS 和 HTTP/3 在 `:10443` 上提供 `Dashboard/www`，并将 `/api/v1/space/*` 代理到 `space.api.sock`。`dash-space` 直接运行 `node ./server.mjs` 而不执行 `npm install`，因此在干净检出中如果缺少 `node_modules` 会退出。它还会以只读方式挂载 `client_cert`，因此当 `openssl` 需要创建或更新 CA serial 文件时签名可能失败。签名时推荐使用辅助脚本，因为它以读写方式挂载 `client_cert`：
+该 compose 栈定义了 `dash-nginx` 和 `dash-space`（SpaceService）。nginx 通过 HTTPS 和 HTTP/3 在 `:10443` 上提供 `Dashboard/www`，并将 `/api/v1/space/*` 代理到 `space.api.sock`。`dash-space` 以读写方式挂载 `client_cert`（因此 `openssl` 可以更新 CA serial 文件），并在首次启动且缺少 `node_modules/express` 时执行 `npm install --omit=dev`，然后启动 `node ./server.mjs`。交互式开发仍可使用辅助脚本：
 
 ```bash
 cd Dashboard/SpaceService
@@ -176,9 +174,9 @@ TLS 客户端证书在 `HAProxy_Gate` 终止，但它们不是唯一的认证步
    ```
 
 4. Broker 将 `cert` 中的第一个 PEM 视为 leaf，使用配置的可信 root 和中间证书包以 root-first 方式重建链，要求存在受信任的自签名 root，验证有效期和每个链接，并要求最后一张证书就是传入的 leaf。
-5. 对每个 challenge，broker 检查 `challenge` 是否匹配该客户端待处理的 challenge、时间戳是否在当前时间一分钟内，以及签名是否针对精确的 `JSON.stringify({challenge,timeStamp})` 字节有效。`keyAddress` 是对签名者证书 SPKI DER 做 SHA-256 后的 Base58。只有实际签署了 challenge 的密钥才会被视为签名者。
+5. 对每个 challenge，broker 检查 `challenge` 是否匹配该客户端待处理的 challenge、时间戳是否在当前时间 5 分钟内，以及签名是否针对精确的 `JSON.stringify({challenge,timeStamp})` 字节有效。`keyAddress` 是对签名者证书 SPKI DER 做 SHA-256 后的 Base58。只有实际签署了 challenge 的密钥才会被视为签名者。
 
-`OutTest/client_mtls/index.js` 和 `follower.js` 是当前的参考/测试客户端。`index.js` 硬编码 `mqtts://mqtt-edge.wator.xyz:8883`，并读取 `./server_cert/server-root.crt`、`./client_cert/client.space.chain.ca.crt` 和 `./client_cert/client-space-leaf.key`；`follower.js` 读取仓库中的 `client-follower-leaf.{crt,key}` 和 `server-root.crt`。使用 `OutTest/client_mtls/tc-lua_client_certs.bash` 在挂载主机证书目录的情况下运行它们。`test/client_mtls/index.js` 是较旧的参考客户端；它硬编码 `mqtt-broker-local10001.wator.xyz:8883`，并读取 `./client_cert/{client.space.chain.crt,client-space-leaf.key}` 以及 `./server_cert/server-root.crt`。
+`OutTest/client_mtls/index.js` 和 `follower.js` 是当前的参考/测试客户端。`index.js` 硬编码 `mqtts://mqtt-edge.wator.xyz:8883`，并读取 `./server_cert/server-root.crt`、`./client_cert/client.space.chain.ca.crt` 和 `./client_cert/client-space-leaf.key`；`follower.js` 读取仓库中的 `client-follower-leaf.{crt,key}` 和 `server-root.crt`。使用 `OutTest/client_mtls/tc-lua_client_certs.bash` 在挂载主机证书目录的情况下运行它们。
 
 ### ACL
 
@@ -217,10 +215,10 @@ Sec-WebSocket-Protocol: mqtt, auth.<base64url token>, cert-leaf.<base64url DER>,
 ```
 
 - `CertAuth.mjs` 解析 `auth.<base64url(json)>` 和 `cert-<label>.<base64url(der)>` 子协议。token 包含 `alg: ECDSA-P384-SHA384`、`ts`、`cid`、`payload`（`<cid>|<ts>`）、`sig` 和 DER 链。
-- 它使用 `client_cert/client-root.crt` 和 `client_cert/ca_inter_bundle.crt` 中的信任锚重建链，检查证书有效期和链接，验证针对 `payload` 的 ECDSA P-384/SHA-384 签名，并拒绝与当前时间相差超过五分钟的时间戳。
-- `calculateMqttBackendId()` 对最上级非自签中间证书的 SPKI DER 做 SHA-256 并 Base58 编码。
+- 它使用 `client_cert/client-root.crt` 和 `client_cert/ca_inter_bundle.crt` 中的信任锚重建链，检查证书有效期和链接，验证针对 `payload` 的 ECDSA P-384/SHA-384 签名，并拒绝与当前时间相差超过五分钟的时间戳。已接受的 token 会记录在有界的进程内重放缓存中直到其时间戳窗口过期，因此同一 token 无法在同一进程中再次使用。
+- `calculateMqttBackendId()` 对最上级非自签中间证书的 SPKI DER 做 SHA-256 并 Base58 编码；它使用认证返回的证书链，而不是未校验的证书子协议。
 - `MqttBackEnd.mjs` 在启动时读取 `/usr/local/etc/haproxy/backends` 中的所有 `mqtt_backend_*.cfg` 文件，并选择解码后的 Base58 前八个字节 XOR 距离最小的后端。
-- `MqttProxy.mjs` 与所选后端的第一个 `server` 条目建立 TCP/TLS 连接，并在两个方向上转发原始 WebSocket 二进制帧。
+- `MqttProxy.mjs` 与所选后端的第一个 `server` 条目建立 TCP/TLS 连接，并在两个方向上转发原始 WebSocket 二进制帧。对于 TLS 后端，它使用配置的 CA 校验证书链，并检查对端证书推导出的 nodeId 是否与后端后缀匹配；只有在显式配置 `verify none` 时才关闭校验。
 
 ### 跨 broker 投递
 
@@ -301,9 +299,8 @@ Broker 进程：
 
 - 没有 retained 消息、持久化、will 或离线会话。支持 `UNSUBSCRIBE`，并返回 `UNSUBACK` 原因码 `0x00`（成功）或 `0x11`（不存在订阅）。
 - 转发的发布始终以 QoS 0 发出。QoS 2 不完整：会发送 `PUBREC`，但从不处理 `PUBREL`/`PUBCOMP`。
-- `handleAuth()` 在 `Set` 上检查 `challengeHash.length === 0`，因此空的已验证 challenge 集合不会被拒绝。测试锁定了当前行为。
 - `ClientSession` 创建 parser 时没有设置 `protocolVersion: 5`，因此独立的 AUTH 包可能被 `mqtt-packet` 拒绝；CONNECT 仍可解析。
-- `ClientTopic.getSubscriptions()` 在存在精确 topic 订阅者时只返回这些订阅者，因此在这种情况下通配符订阅者会漏掉消息。重叠的通配符模式可能导致重复投递，较短的精确订阅会被当作前缀匹配。跨 broker 投递也使用同一方法。
+- `ClientTopic.getSubscriptions()` 在存在精确 topic 订阅者时只返回这些订阅者，因此在这种情况下通配符订阅者会漏掉消息。重叠的通配符模式可能导致重复投递，较短的精确订阅会被当作前缀匹配。跨 broker 投递也使用同一方法，但在写入前会按客户端 ID 去重。
 - `ClientAcl`、`ClientTopic` 和 `ClientCollector` 将状态存储在模块级映射中。不同实例会共享它。
 - `ClientSession.delete()` 会捕获清理错误并记录日志，因此清理失败不再从 socket close handler 抛出。
 - `RedisConfig.getConfig()` 是占位实现，周期性的 endpoint 刷新定时器在关闭时不会被清除。
@@ -311,31 +308,31 @@ Broker 进程：
 
 HAProxy：
 
-- `dynamic-backend` 只添加后端。`deleteBackend()` 存在但从未被调用。已退役节点会保留其 `mqtt_backend_*.cfg`，并在文件被删除且 HAProxy 重载之前继续作为路由候选。
+- `dynamic-backend` 只添加后端。`deleteBackend()` 存在但从未被调用。已退役节点会保留其 `mqtt_backend_*.cfg`，并在文件被删除且 HAProxy 重载之前继续作为路由候选。已存在于 HAProxy 中的 nodeId 会被跳过，因此同一节点的 endpoint 地址变化不会写入其 cfg。
 - `mqtt_route.lua` 的 `REDIS_HOST`/`REDIS_PORT` 常量（`127.0.0.1:16379`）未使用且过时。路由只看到当前位于 `core.backends` 中的后端。
 - 生成的后端文件被 `HAProxy_Gate/backends/.gitignore` 忽略。绝不要提交它们；只保留 `empty.cfg`。
 - `haproxy-syncbackend` compose 服务无法重载 HAProxy，因为它没有 Docker socket 或 CLI。
-- `backend_redis.mjs` 和 `pubsub_redis.mjs` 各自创建自己的 Valkey 集群连接，并且都订阅 `otmc:broker:endpoint:update`，因此 endpoint 刷新会被处理两次。
+- `backend_redis.mjs` 和 `pubsub_redis.mjs` 各自创建自己的 Valkey 集群连接，并且都订阅 `otmc:broker:endpoint:update`，因此每次 endpoint 更新会导致两次 Redis 读取；只有 `pubsub_redis.mjs` 的回调会执行 HAProxy 同步。
 
 WebSocket_Gate：
 
-- 后端 cfg 文件只在模块导入时读取一次；`dynamic-backend` 添加后端后需要重启桥接。
-- `ClientSession.mjs` 中缺少子协议的分支调用了未定义的 `cb`，而不是 `done`。
+- 后端 cfg 文件只在模块导入时读取一次；`dynamic-backend` 添加后端后需要重启桥接。如果不存在任何 `mqtt_backend_*.cfg`（干净检出只有 `empty.cfg`），启动会抛出错误，因此桥接需要至少发现一个后端才能启动。
+- `CertAuth.mjs` 中的重放缓存是进程内内存状态；重启桥接会清空它，多个桥接进程之间也不共享。
 - `server.mjs` 包含一个未使用的 `isValidToken()` 检查 `your-secret-token`；真正的认证是 `auth.`/`cert-*` 子协议校验。
 - 包名是 `otmc-dashboard-space-servicee`（与 `Dashboard/SpaceService` 共用的复制粘贴拼写错误），其 `npm test` 脚本以退出码 1 结束。
 
 Dashboard / SpaceService：
 
-- compose 的 `dash-space` 服务以只读方式挂载 `client_cert`；如果 `openssl` 需要写入 CA serial 文件，签名可能失败。签名请使用辅助脚本。
-- `authenticateBearer` 是 no-op，`SIGN_TOKEN` 未使用；不要将签名 API 暴露到本地 nginx 之外。
-- `npm run dev` 在启动前删除 socket；进程崩溃可能留下陈旧 socket 直到下次启动。
+- PoW challenge 存储在进程内内存映射中；重启会丢弃未完成的 challenge，多个 SpaceService 进程之间也不会共享。
+- `authenticateBearer` 是 no-op，`SIGN_TOKEN` 未使用；不要将签名 API 暴露到本地 nginx 之外。PoW 是滥用防护，不是认证。
+- `npm run dev` 和 `server.mjs` 在监听前删除 socket 路径；进程崩溃可能留下陈旧 socket 直到下次启动。
 - nginx 容器需要主机上存在 `/watorvapor/ecdsa-cert/certbot/etc`。
 - `Dashboard/www` 已提交并直接提供服务；没有构建步骤。
 
 测试：
 
 - `Nodejs_Broker/test/index.mjs` 只是 UDS 冒烟测试。它连接 `mqtt+unix:///var/run/otmc/mqtt.sock` 时不进行 `certchain` AUTH 交换，因此永远不会到达成功的 CONNACK。
-- `Nodejs_Broker/test`、`test/client_mtls` 和 `OutTest/client_mtls` 下的手动冒烟/参考客户端有自己的 `package.json`；运行它们前先在那里执行 `npm install`。
+- `Nodejs_Broker/test` 和 `OutTest/client_mtls` 下的手动冒烟/参考客户端有自己的 `package.json`；运行它们前先在那里执行 `npm install`。
 - `Nodejs_Broker/test/README.md`、`HAProxy_Gate/dynamic-backend/test/README.md` 和 `Dashboard/SpaceService/test/README.md` 记录了被 mock 的模块以及测试锁定的行为。
 
 ## 原型与计划工作

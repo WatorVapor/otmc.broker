@@ -8,3 +8,36 @@ opencode run 重新扫描工程，更新 README.md README-zh.md README-jp.MD
 ```bash
 opencode run 把Nginx_Inner改成Nginx_Broker,并且更新相关文档，代码。
 ```
+```bash
+opencode run 扫描顶级README.md，看看Known limitations这里的情况有没有更新，我修改了不少代码。
+```
+```bash
+opencode run 删除test文件夹，以及相关文档的描述。
+```
+
+```bash
+opencode run 根据Propose.MD的描述，创建日语，中文文档。
+```
+```bash
+opencode run Propose.MD强调各个空间的独立性，消息会根据空间进行路由，有空间的ACL，这个ACL是基于空间的，ACL会被保存再空间的证书文件里的自定义字段。Architecture 用UML图表示，Propose.MD强调了空间的独立性，消息会根据空间进行路由，有空间的ACL，这个ACL是基于空间的，ACL会被保存再空间的证书文件里的自定义字段。Architecture 用UML图表示。
+```
+```bash
+opencode run Propose.MD Static Architecture (UML Class Diagram)过于复杂布局也不好。要更简洁的
+```
+
+```bash
+opencode run Propose.MD Static Architecture UML Class Diagram 还是不好，不要类图表达 要更简洁的flowchart
+```
+
+```bash
+opencode run Propose.MD Space 证书签发UML 时序图 改成更简洁的用例图
+```
+```bash
+opencode run Propose.MD Space 证书签发UML 时序图 改成更简洁的用例图
+```
+```bash
+opencode run 以Propose.MD内容，更新Propose-ja.md Propose-zh.md
+```
+```bash
+opencode run  Propose-zh.md 没有更新，在做一次刚才的更新
+```
