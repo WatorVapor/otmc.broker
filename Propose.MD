@@ -128,13 +128,14 @@ flowchart TB
 ### Space Certificate Issuance (Use Case Diagram)
 
 ```mermaid
-flowchart LR
-    Owner(["Space Owner"])
-    Device(["Device"])
-    Service["SpaceService"]
-    Broker["Broker Node"]
+flowchart TB
+    Owner["👤 Space Owner"]
+    Device["🔌 Device"]
+    Service["⚙️ SpaceService"]
+    Broker["📡 Broker Node"]
 
     subgraph System["Space Certificate Issuance"]
+        direction TB
         Create(["Create Space<br/>define ACL"])
         Issue(["Issue Space certificate<br/>with embedded ACL"])
         Provision(["Provision certificate<br/>to Device"])

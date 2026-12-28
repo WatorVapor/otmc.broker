@@ -128,13 +128,14 @@ flowchart TB
 ### Space 証明書の発行（ユースケース図）
 
 ```mermaid
-flowchart LR
-    Owner(["Space オーナー"])
-    Device(["デバイス"])
-    Service["SpaceService"]
-    Broker["Broker ノード"]
+flowchart TB
+    Owner["👤 Space オーナー"]
+    Device["🔌 デバイス"]
+    Service["⚙️ SpaceService"]
+    Broker["📡 Broker ノード"]
 
     subgraph System["Space 証明書の発行"]
+        direction TB
         Create(["Space を作成<br/>ACL を定義"])
         Issue(["Space 証明書を発行<br/>ACL を埋め込み"])
         Provision(["証明書を<br/>デバイスに配布"])
