@@ -10,8 +10,8 @@ OTMC MQTT 5 broker 部署：一个运行在 HAProxy 和内部 TLS nginx 之后�
 flowchart TD
     C[客户端 TCP<br/>mTLS 证书链] -->|MQTT 5 TCP :8883| H[HAProxy 网关]
 
-    H -->|Lua DHT 路由<br/>证书哈希距离| NA[Nginx 内部 :18883<br/>TLS + mTLS]
-    H -->|Lua DHT 路由<br/>证书哈希距离| NB[Nginx 内部 :18883<br/>TLS + mTLS]
+    H -->|Lua DHT 路由<br/>证书哈希距离| NA[Nginx Broker :18883<br/>TLS + mTLS]
+    H -->|Lua DHT 路由<br/>证书哈希距离| NB[Nginx Broker :18883<br/>TLS + mTLS]
 
     C2[浏览器 WebSocket<br/>auth token + 证书子协议] -->|WSS :11443| WG[WebSocket Gate nginx]
     WG -->|UDS websocket.mqtt.sock| WSB[WebSocketToBroker]
@@ -41,7 +41,7 @@ flowchart TD
 | --- | --- | --- |
 | `Nodejs_Broker/` | 真正的 MQTT 5 服务器；直接解析 `mqtt-packet` 包，支持 certchain AUTH、ACL、UNSUBSCRIBE、跨 broker pub/sub | 活跃 |
 | `HAProxy_Gate/` | `:8883` 上的公开 mTLS 入口、证书哈希路由、后端重载 | 活跃 |
-| `Nginx_Inner/` | 到 broker UDS 的内部 TLS endpoint `:18883` | 活跃 |
+| `Nginx_Broker/` | 到 broker UDS 的内部 TLS endpoint `:18883` | 活跃 |
 | `ValKey-Cluster/` | 用于发现和 pub/sub 的三套按主机区分的 Valkey 部署 | 活跃 |
 | `Dashboard/` | `:10443` 上的静态浏览器 UI 加 OpenSSL 签名 API | 活跃 |
 | `WebSocket_Gate/` | 带 token/证书校验和证书哈希后端选择的 WebSocket-to-MQTT 桥接 | 活跃 |
@@ -54,7 +54,7 @@ flowchart TD
 ```text
 Nodejs_Broker/                 MQTT 5 broker 进程、UDS 监听器、pub/sub 桥接
 HAProxy_Gate/                  HAProxy 配置、Lua 路由、动态后端同步
-Nginx_Inner/                   到 broker UDS 的 TLS stream 代理
+Nginx_Broker/                   到 broker UDS 的 TLS stream 代理
 ValKey-Cluster/                按主机区分的 Valkey TLS 集群部署
 Dashboard/                     nginx + 静态 www + SpaceService
 WebSocket_Gate/                WebSocket 桥接 + nginx 网关
@@ -80,7 +80,7 @@ AGENTS.md                      面向编码代理的运维说明
 ### 1. 启动核心入口
 
 ```bash
-docker compose up -d --build --no-deps haproxy nginx-inner
+docker compose up -d --build --no-deps haproxy nginx-broker
 ```
 
 使用 `--no-deps`。`haproxy` 声明了 `depends_on: mqtt-broker-nodejs`，而提交的 `mqtt-broker-nodejs` 服务直接运行 `node ./index.mjs` 而不执行 `npm install`，因此在干净检出中会因为缺少 `node_modules` 而退出。不要运行裸的 `docker compose up -d`：它还会启动损坏的 `mqtt-broker-nodejs`、`haproxy-syncbackend` 以及过时的 `valkey` 服务。

@@ -2,11 +2,11 @@
 
 OTMC MQTT broker deployment: several independently started services plus a separate dashboard stack. Root `docker-compose.yml` is what actually runs; root `README.md` describes a planned Envoy/QUIC + C++26 design that compose does **not** start. Trust compose files and `run.x.bash` helpers over README prose.
 
-Repo layout: `Nodejs_Broker/` is the real broker; `HAProxy_Gate/` + `Nginx_Inner/` are the ingress; `dashboard/` is a separate stack; `CXX_Broker/` and `ProxyWSS/` are prototypes; `ValKey-Cluster/` is the production store.
+Repo layout: `Nodejs_Broker/` is the real broker; `HAProxy_Gate/` + `Nginx_Broker/` are the ingress; `dashboard/` is a separate stack; `CXX_Broker/` and `ProxyWSS/` are prototypes; `ValKey-Cluster/` is the production store.
 
 ## Active data path
 
-Client mTLS `:8883` -> `HAProxy_Gate` -> `Nginx_Inner` TLS `:18883` -> `Nodejs_Broker` on UDS `/var/run/otmc/mqtt.sock` (host `/dev/shm/otmc/mqtt.sock`). Core compose services use `network_mode: host`, so these are literal host ports, not published container ports.
+Client mTLS `:8883` -> `HAProxy_Gate` -> `Nginx_Broker` TLS `:18883` -> `Nodejs_Broker` on UDS `/var/run/otmc/mqtt.sock` (host `/dev/shm/otmc/mqtt.sock`). Core compose services use `network_mode: host`, so these are literal host ports, not published container ports.
 
 - `Nodejs_Broker/` is the real MQTT 5 server. It uses `mqtt-packet` directly, not a broker library: `client_session.mjs` handles CONNECT/AUTH/PUBLISH/SUBSCRIBE/PINGREQ/DISCONNECT. No retained messages, persistence, wills, offline sessions, or UNSUBSCRIBE handling; forwarded publishes go out at QoS 0.
 - **Delivery is local to one broker process.** `client_session.mjs` forwards only to the `ClientCollector`/`ClientTopic` maps in that process; Valkey is used only to advertise endpoints. HAProxy routes each connection by its certificate chain, not by topic, so clients that land on different backends do not see each other's messages.
@@ -31,7 +31,7 @@ docker compose -f dashboard/docker-compose.yml config -q
 Core stack (use `--no-deps`; `haproxy` declares `depends_on: mqtt-broker-nodejs`, and the committed broker service exits immediately because it mounts only `Nodejs_Broker`, `valkey-cluster`, and `/dev/shm/otmc`, not the client/internal cert dirs):
 
 ```bash
-docker compose up -d --build --no-deps haproxy nginx-inner
+docker compose up -d --build --no-deps haproxy nginx-broker
 ```
 
 Do not run bare `docker compose up -d`; it also starts the broken `mqtt-broker-nodejs`, `haproxy-syncbackend`, and `valkey` services.
@@ -65,7 +65,7 @@ Manual checks:
 - `Nodejs_Broker/test/index.mjs` is only a UDS smoke test: it connects to `mqtt+unix:///var/run/otmc/mqtt.sock` without the `certchain` AUTH exchange, so it never reaches a successful CONNACK.
 - `test/client_mtls/index.js` is the end-to-end reference client. It hardcodes `mqtt-broker-local10001.wator.xyz:8883` and reads `./client_cert/{client.space.chain.crt,client-space-leaf.key}` plus `./server_cert/server-root.crt`.
 - The test dirs have their own `package.json` (`mqtt` is not in the broker's manifest); run `npm install` there before `node ...`.
-- `HAProxy_Gate/README.md` has `openssl s_client` and `socat` admin-socket commands; `Nginx_Inner/README.md` has internal TLS checks on `:18883`.
+- `HAProxy_Gate/README.md` has `openssl s_client` and `socat` admin-socket commands; `Nginx_Broker/README.md` has internal TLS checks on `:18883`.
 
 ## Configuration and secrets
 

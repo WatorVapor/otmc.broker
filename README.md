@@ -14,8 +14,8 @@ clients to the broker backends.
 flowchart TD
     C[Client TCP<br/>mTLS certificate chain] -->|MQTT 5 TCP :8883| H[HAProxy Gate]
 
-    H -->|Lua DHT routing<br/>cert-hash distance| NA[Nginx Inner :18883<br/>TLS + mTLS]
-    H -->|Lua DHT routing<br/>cert-hash distance| NB[Nginx Inner :18883<br/>TLS + mTLS]
+    H -->|Lua DHT routing<br/>cert-hash distance| NA[Nginx Broker :18883<br/>TLS + mTLS]
+    H -->|Lua DHT routing<br/>cert-hash distance| NB[Nginx Broker :18883<br/>TLS + mTLS]
 
     C2[Browser WebSocket<br/>auth token + cert protocols] -->|WSS :11443| WG[WebSocket Gate nginx]
     WG -->|UDS websocket.mqtt.sock| WSB[WebSocketToBroker]
@@ -46,7 +46,7 @@ published container ports.
 | --- | --- | --- |
 | `Nodejs_Broker/` | Real MQTT 5 server; parses `mqtt-packet` packets directly, certchain AUTH, ACL, UNSUBSCRIBE, cross-broker pub/sub | Active |
 | `HAProxy_Gate/` | Public mTLS ingress on `:8883`, certificate-hash routing, backend reload | Active |
-| `Nginx_Inner/` | Internal TLS endpoint on `:18883` to the broker UDS | Active |
+| `Nginx_Broker/` | Internal TLS endpoint on `:18883` to the broker UDS | Active |
 | `ValKey-Cluster/` | Three host-specific Valkey deployments for discovery and pub/sub | Active |
 | `Dashboard/` | Static browser UI on `:10443` plus the OpenSSL signing API | Active |
 | `WebSocket_Gate/` | WebSocket-to-MQTT bridge with token/certificate verification and cert-hash backend selection | Active |
@@ -59,7 +59,7 @@ published container ports.
 ```text
 Nodejs_Broker/                 MQTT 5 broker process, UDS listener, pub/sub bridge
 HAProxy_Gate/                  HAProxy config, Lua routing, dynamic backend sync
-Nginx_Inner/                   TLS stream proxy to the broker UDS
+Nginx_Broker/                   TLS stream proxy to the broker UDS
 ValKey-Cluster/                Per-host Valkey TLS cluster deployments
 Dashboard/                     nginx + static www + SpaceService
 WebSocket_Gate/                WebSocket bridge + nginx gate
@@ -92,7 +92,7 @@ and has an ignored `package-lock.json`.
 ### 1. Start the core ingress
 
 ```bash
-docker compose up -d --build --no-deps haproxy nginx-inner
+docker compose up -d --build --no-deps haproxy nginx-broker
 ```
 
 Use `--no-deps`. `haproxy` declares `depends_on: mqtt-broker-nodejs`, and the

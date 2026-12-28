@@ -10,8 +10,8 @@ OTMC MQTT 5 ブローカーのデプロイ: HAProxy と内部 TLS nginx の背�
 flowchart TD
     C[クライアント TCP<br/>mTLS 証明書チェーン] -->|MQTT 5 TCP :8883| H[HAProxy ゲート]
 
-    H -->|Lua DHT ルーティング<br/>証明書ハッシュ距離| NA[Nginx 内部 :18883<br/>TLS + mTLS]
-    H -->|Lua DHT ルーティング<br/>証明書ハッシュ距離| NB[Nginx 内部 :18883<br/>TLS + mTLS]
+    H -->|Lua DHT ルーティング<br/>証明書ハッシュ距離| NA[Nginx Broker :18883<br/>TLS + mTLS]
+    H -->|Lua DHT ルーティング<br/>証明書ハッシュ距離| NB[Nginx Broker :18883<br/>TLS + mTLS]
 
     C2[ブラウザ WebSocket<br/>auth token + 証明書プロトコル] -->|WSS :11443| WG[WebSocket Gate nginx]
     WG -->|UDS websocket.mqtt.sock| WSB[WebSocketToBroker]
@@ -41,7 +41,7 @@ flowchart TD
 | --- | --- | --- |
 | `Nodejs_Broker/` | 実際の MQTT 5 サーバー。`mqtt-packet` パケットを直接解析し、certchain AUTH、ACL、UNSUBSCRIBE、クロスブローカー pub/sub を処理 | 有効 |
 | `HAProxy_Gate/` | `:8883` の公開 mTLS イングレス、証明書ハッシュルーティング、バックエンドリロード | 有効 |
-| `Nginx_Inner/` | ブローカー UDS への内部 TLS エンドポイント `:18883` | 有効 |
+| `Nginx_Broker/` | ブローカー UDS への内部 TLS エンドポイント `:18883` | 有効 |
 | `ValKey-Cluster/` | ディスカバリと pub/sub 用のホスト別 3 ノード Valkey デプロイ | 有効 |
 | `Dashboard/` | `:10443` の静的ブラウザ UI と OpenSSL 署名 API | 有効 |
 | `WebSocket_Gate/` | token/証明書検証と証明書ハッシュによるバックエンド選択を備えた WebSocket-to-MQTT ブリッジ | 有効 |
@@ -54,7 +54,7 @@ flowchart TD
 ```text
 Nodejs_Broker/                 MQTT 5 ブローカープロセス、UDS リスナー、pub/sub ブリッジ
 HAProxy_Gate/                  HAProxy 設定、Lua ルーティング、動的バックエンド同期
-Nginx_Inner/                   ブローカー UDS への TLS ストリームプロキシ
+Nginx_Broker/                   ブローカー UDS への TLS ストリームプロキシ
 ValKey-Cluster/                ホスト別 Valkey TLS クラスタデプロイ
 Dashboard/                     nginx + 静的 www + SpaceService
 WebSocket_Gate/                WebSocket ブリッジ + nginx ゲート
@@ -80,7 +80,7 @@ AGENTS.md                      コーディングエージェント向け運用�
 ### 1. コアイングレスを起動
 
 ```bash
-docker compose up -d --build --no-deps haproxy nginx-inner
+docker compose up -d --build --no-deps haproxy nginx-broker
 ```
 
 `--no-deps` を使用してください。`haproxy` は `depends_on: mqtt-broker-nodejs` を宣言していますが、コミットされている `mqtt-broker-nodejs` サービスは `npm install` を実行せずに `node ./index.mjs` を実行するため、クリーンなチェックアウトでは `node_modules` がなくて終了します。素の `docker compose up -d` は実行しないでください。壊れている `mqtt-broker-nodejs`、`haproxy-syncbackend`、および古い `valkey` サービスも起動してしまいます。
