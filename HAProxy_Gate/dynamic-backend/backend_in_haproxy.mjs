@@ -69,6 +69,23 @@ const generateBackendConfig = (nodeId, peerBackend) => {
     return backendConfig;
 };
 
+const getBackendFilePath = (nodeId) =>
+    path.join(config.haproxy.haproxyBackendPath, `mqtt_backend_${nodeId}.cfg`);
+
+/**
+ * 检查已有配置文件是否与期望配置一致（例如节点地址是否发生变化）。
+ */
+const isBackendUpToDate = (nodeId, peerBackend) => {
+    const backendFilePath = getBackendFilePath(nodeId);
+    if (!fs.existsSync(backendFilePath)) return false;
+    try {
+        return fs.readFileSync(backendFilePath, 'utf8') === generateBackendConfig(nodeId, peerBackend);
+    } catch (error) {
+        console.error(`isBackendUpToDate: Error reading backend file ${backendFilePath}:`, error);
+        return false;
+    }
+};
+
 
 const reloadHaproxyConfig = async () => {
     try {
@@ -88,11 +105,14 @@ class BackendOfHaproxy {
     static async listCurrentBackends() {
         return await listCurrentBackends();
     }
+    static async isBackendUpToDate(nodeId, peerBackend) {
+        return isBackendUpToDate(nodeId, peerBackend);
+    }
     static async addBackend(nodeId, peerBackend) {
         console.log(`[ADD] BackendOfHaproxy.addBackend: peerBackend:=<`, peerBackend, `>`);
         const backendConfig = generateBackendConfig(nodeId, peerBackend);
         console.log(`[ADD] BackendOfHaproxy.addBackend: backendConfig:=<`, backendConfig, `>`);
-        const backendFilePath = path.join(config.haproxy.haproxyBackendPath, `mqtt_backend_${nodeId}.cfg`);
+        const backendFilePath = getBackendFilePath(nodeId);
         fs.writeFileSync(backendFilePath, backendConfig);
         console.log(`[ADD] BackendOfHaproxy.addBackend: backendFilePath:=<`, backendFilePath, `>`);
         // 重新加载 HAProxy 配置
@@ -102,7 +122,7 @@ class BackendOfHaproxy {
         console.log(`[ADD] BackendOfHaproxy.addBackend: currentBackends:=<`, currentBackends, `>`);
     }
     static async deleteBackend(nodeId) {
-        const backendFilePath = path.join(config.haproxy.haproxyBackendPath, `mqtt_backend_${nodeId}.cfg`);
+        const backendFilePath = getBackendFilePath(nodeId);
         if (fs.existsSync(backendFilePath)) {
             fs.rmSync(backendFilePath, { force: true });
             console.log(`[DELETE] BackendOfHaproxy.deleteBackend: Deleted backend file: ${backendFilePath}`);
@@ -111,7 +131,7 @@ class BackendOfHaproxy {
         await reloadHaproxyConfig();
         console.log(`[DELETE] BackendOfHaproxy.deleteBackend: reload haproxy config done.`);
         const currentBackends = await listCurrentBackends();
-        console.log(`[ADD] BackendOfHaproxy.addBackend: currentBackends:=<`, currentBackends, `>`);
+        console.log(`[DELETE] BackendOfHaproxy.deleteBackend: currentBackends:=<`, currentBackends, `>`);
     }
 }
 

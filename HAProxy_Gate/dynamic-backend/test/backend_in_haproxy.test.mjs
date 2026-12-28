@@ -35,6 +35,11 @@ mock.module('node:fs', {
             fsState.writeCalls.push({ filePath, data });
             fsState.files.set(filePath, data);
         },
+        readFileSync(filePath, encoding) {
+            if (!fsState.files.has(filePath)) throw new Error(`ENOENT: ${filePath}`);
+            assert.equal(encoding, 'utf8');
+            return fsState.files.get(filePath);
+        },
         existsSync(filePath) {
             fsState.existsCalls.push(filePath);
             return fsState.files.has(filePath);
@@ -276,4 +281,33 @@ test('deleteBackend does not remove anything when the cfg file is absent', async
     assert.deepEqual(fsState.existsCalls, [BACKEND_PATH]);
     assert.deepEqual(fsState.rmCalls, []);
     assert.deepEqual(execState.calls, ['docker kill -s HUP otmc-haproxy', 'sleep 3']);
+});
+
+// ---------------------------------------------------------------------------
+// isBackendUpToDate
+// ---------------------------------------------------------------------------
+
+test('isBackendUpToDate returns true when the cfg file matches the endpoint', async () => {
+    fsState.files.set(BACKEND_PATH, EXPECTED_BACKEND_CONFIG);
+
+    assert.equal(
+        await BackendOfHaproxy.isBackendUpToDate(NODE_ID, { host: '192.0.2.10', port: 18883 }),
+        true
+    );
+});
+
+test('isBackendUpToDate returns false when the endpoint address changed', async () => {
+    fsState.files.set(BACKEND_PATH, EXPECTED_BACKEND_CONFIG);
+
+    assert.equal(
+        await BackendOfHaproxy.isBackendUpToDate(NODE_ID, { host: '192.0.2.99', port: 18883 }),
+        false
+    );
+});
+
+test('isBackendUpToDate returns false when the cfg file is missing', async () => {
+    assert.equal(
+        await BackendOfHaproxy.isBackendUpToDate(NODE_ID, { host: '192.0.2.10', port: 18883 }),
+        false
+    );
 });

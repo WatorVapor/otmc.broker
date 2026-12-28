@@ -48,3 +48,9 @@ opencode run  根据Propose-zh.md的新内容，修改 Propose-ja.md和 Propose.
 ```bash
 opencode run  修改包名拼写错误otmc-dashboard-space-servicee
 ```
+
+```bash
+opencode run  修改这个问题 dynamic-backend 只增不删，下线节点会一直是路由候选；nodeId 已存在时地址变更不写入
+```
+
+

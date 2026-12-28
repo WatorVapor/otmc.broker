@@ -14,6 +14,8 @@ const state = {
     backends: {},
     current: [],
     added: [],
+    deleted: [],
+    upToDate: {},
     listCalls: 0,
     registered: null,
 };
@@ -35,8 +37,14 @@ mock.module('../backend_in_haproxy.mjs', {
                 state.listCalls += 1;
                 return [...state.current];
             },
+            async isBackendUpToDate(nodeId, backend) {
+                return state.upToDate[nodeId] ?? true;
+            },
             async addBackend(nodeId, backend) {
                 state.added.push({ nodeId, backend });
+            },
+            async deleteBackend(nodeId) {
+                state.deleted.push(nodeId);
             },
         },
     },
@@ -104,4 +112,39 @@ test('registers a PubSub callback that re-runs the synchronisation', async () =>
     await new Promise((resolve) => setImmediate(resolve));
 
     assert.equal(state.added.length, addedBefore);
+});
+
+test('rewrites an existing backend when its address changed', async () => {
+    await waitFor(() => state.registered !== null);
+
+    state.current = ['A', 'B', 'C'];
+    state.upToDate.A = false;
+    state.backends.A = { host: '10.0.0.99', port: 18883 };
+    const addedBefore = state.added.length;
+    const listCallsBefore = state.listCalls;
+
+    state.registered('endpoint update');
+
+    await waitFor(() => state.added.length > addedBefore);
+    assert.deepEqual(state.added.at(-1), {
+        nodeId: 'A',
+        backend: { host: '10.0.0.99', port: 18883 },
+    });
+    assert.equal(state.listCalls > listCallsBefore, true);
+    state.upToDate.A = true;
+    state.backends.A = { host: '10.0.0.1', port: 18883 };
+});
+
+test('deletes backends that are no longer present in Redis', async () => {
+    await waitFor(() => state.registered !== null);
+
+    state.current = ['A', 'B', 'C', 'D'];
+    const deletedBefore = state.deleted.length;
+    const listCallsBefore = state.listCalls;
+
+    state.registered('endpoint update');
+
+    await waitFor(() => state.deleted.length > deletedBefore);
+    assert.deepEqual(state.deleted.slice(deletedBefore), ['D']);
+    assert.equal(state.listCalls > listCallsBefore, true);
 });
