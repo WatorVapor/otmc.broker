@@ -56,3 +56,11 @@ opencode run  修改这个问题 dynamic-backend 只增不删，下线节点会�
 ```bash
 opencode run  修改DHT动态路由的逻辑，不要值比较64位的nodeId，而是比较nodeId的hash值整体
 ```
+
+```bash
+opencode run  Propose.MD这个名字和里面的内容匹配吗？有更好的名字吗？
+```
+
+```bash
+opencode run  Propose.MD改成Whitepaper.md，也包括中文，日语
+```
