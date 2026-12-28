@@ -19,6 +19,18 @@ It enables anyone to create and operate their own MQTT Space without centralized
 - **Distributed MQTT Cluster** — Designed for message routing and communication across multiple Broker nodes, using Space-scoped channels between nodes.
 - **Open Participation** — Independent developers and IoT projects can participate in the network.
 
+## Non-Goals
+
+- **Not Large-Scale IoT** — OTMC is designed for small-scale, independently managed IoT environments. A typical deployment has about 10 devices per Space, with a recommended upper limit of 100 devices per Space.
+- **Not a Centralized Identity Provider** — OTMC does not rely on a centralized identity provider or tenant registration. Each Space independently manages its own identities, certificates, and access policies.
+- **Not a Centralized ACL Database** — OTMC does not rely on a centralized ACL database. Each Space's ACL is embedded in its certificate, and brokers enforce a single Space's policy without needing a centralized database.
+- **No Ownership Transfer** — The current OTMC design does not support Space owner key recovery or ownership transfer. Ownership is controlled cryptographically.
+- **Not Complex Identity Management** — OTMC aims to simplify identity and access management. Each Space is an independent trust, routing, and policy domain, avoiding complex centralized identity management.
+- **Not Complex Message Routing** — OTMC message routing is based on Space identity and ACL, avoiding complex centralized routing policies. Messages within each Space are strictly isolated, ensuring security and privacy.
+- **MQTT 5 Protocol** — OTMC uses the MQTT 5 protocol.
+    - Supported: QoS 0
+    - Not supported: QoS 1, QoS 2, will messages, properties, and other features
+
 ## Architecture
 
 ### Static Architecture
@@ -189,6 +201,7 @@ OTMC focuses on small-scale, independently managed IoT environments.
 - Independent Space-scoped ACL and message routing.
 - No centralized account or tenant registration.
 - Simple identity and access management.
+- The same Space is routed to the same Broker node, reducing cross-node communication.
 
 Each Space certificate carries its Space ACL in a custom X.509 extension field. The ACL is therefore bound to the Space identity and travels with the certificate chain; brokers enforce one Space's policy without needing a centralized ACL database.
 

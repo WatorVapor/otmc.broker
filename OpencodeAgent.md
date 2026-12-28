@@ -64,3 +64,7 @@ opencode run  Propose.MD这个名字和里面的内容匹配吗？有更好的�
 ```bash
 opencode run  Propose.MD改成Whitepaper.md，也包括中文，日语
 ```
+
+```bash
+opencode run  Whitepaper-zh.md的新内容，修改 Whitepaper-ja.md和 Whitepaper.md
+```
