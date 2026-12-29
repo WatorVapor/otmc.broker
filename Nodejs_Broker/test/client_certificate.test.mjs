@@ -423,8 +423,8 @@ test('verifySignature rejects a stale or future timestamp', () => {
     const { certificate, chain, hashes, challenge } = verifiedCertificate();
 
     for (const timeStamp of [
-        new Date(Date.now() - 2 * 60 * 1000).toISOString(),
-        new Date(Date.now() + 2 * 60 * 1000).toISOString(),
+        new Date(Date.now() - 6 * 60 * 1000).toISOString(),
+        new Date(Date.now() + 6 * 60 * 1000).toISOString(),
         'not-a-date',
     ]) {
         const data = { challenge, timeStamp };

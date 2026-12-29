@@ -60,6 +60,18 @@ test('addChallenge / getChallenge / removeChallenge manage pending challenges', 
     assert.deepEqual(collector.getAllChallenges(), []);
 });
 
+test('consumeChallenge removes the matching challenge exactly once', () => {
+    const collector = new ClientCollector();
+    collector.addChallenge('client-1', 'challenge-1');
+
+    assert.equal(collector.consumeChallenge('client-1', 'challenge-2'), false);
+    assert.equal(collector.getChallenge('client-1'), 'challenge-1');
+
+    assert.equal(collector.consumeChallenge('client-1', 'challenge-1'), true);
+    assert.equal(collector.getChallenge('client-1'), undefined);
+    assert.equal(collector.consumeChallenge('client-1', 'challenge-1'), false);
+});
+
 test('hasChallenge only accepts the exact pending challenge', () => {
     const collector = new ClientCollector();
     collector.addChallenge('client-1', 'challenge-1');

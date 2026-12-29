@@ -5,7 +5,7 @@ import { defaultBrokerState } from './broker_state.mjs';
 import { extractAclJsonFromCertificate } from './certificate_acl.mjs';
 
 
-const MAX_TIME_DIFF_MS = 60 * 1000; // 1 minute in milliseconds
+const MAX_TIME_DIFF_MS = 5 * 60 * 1000; // 5 minutes in milliseconds
 
 const publicKeyHashOfCert = (cert) => {
   const pubKeyDer = cert.publicKey.export({ type: 'spki', format: 'der' });

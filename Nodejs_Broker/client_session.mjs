@@ -133,6 +133,19 @@ class ClientSessionInternal {
   }
 
   handleAuth(socket, packet) {
+    const pendingChallenge = socket.clientId
+      ? this.collect.getChallenge(socket.clientId)
+      : undefined;
+    try {
+      this.handleAuthWithChallenge(socket, packet);
+    } finally {
+      if (socket.clientId && pendingChallenge !== undefined) {
+        this.collect.consumeChallenge(socket.clientId, pendingChallenge);
+      }
+    }
+  }
+
+  handleAuthWithChallenge(socket, packet) {
     console.log('ClientSessionInternal:handleAuth:packet=<', packet, '>');
 
     const props = packet.properties || {};

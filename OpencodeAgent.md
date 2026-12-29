@@ -117,3 +117,14 @@ opencode run GitHub Actions 没有跑过 https://github.com/WatorVapor/otmc.brok
 ```bash
 opencode run WebSocket_Gate下面的docker-compose.yml内容，转移到上层的docker-compose.yml里面
 ```
+
+```bash
+opencode run 检查一下 plan-zh.md 里面P0 有没有修改完毕
+```
+
+```bash
+opencode run 挑战 nonce 不是一次性消费 修改这个问题。
+```
+```bash
+opencode run 挑战时间窗文档未统一 修改这个问题,统一成5 分钟。
+```
