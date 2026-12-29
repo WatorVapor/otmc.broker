@@ -8,6 +8,7 @@ const MQTT_5_OPTION = {
 
 const BROKER_SUBSCRIPTION_CHANNEL = 'otmc:broker:subscription:update';
 const BROKER_MESSAGE_CHANNEL = 'otmc:broker:message:forward';
+const SUPPORTED_QOS = 0;
 
 let localInstanceCounter = 0;
 const nextLocalNodeId = () => `local-broker-${process.pid}-${Date.now()}-${++localInstanceCounter}`;
@@ -109,8 +110,8 @@ const deliverToLocalSubscribers = (topic, payload, meta = {}, state = defaultBro
       cmd: 'publish',
       topic,
       payload: normalizePayload(payload),
-      qos: 0,
-      retain: Boolean(meta.retain),
+      qos: SUPPORTED_QOS,
+      retain: false,
       dup: false
     };
     try {
@@ -212,7 +213,7 @@ class BrokerPubSub {
       envelope.topic = topic;
     }
     if (qos !== undefined) {
-      envelope.qos = qos;
+      envelope.qos = SUPPORTED_QOS;
     }
     return this._emit(BROKER_SUBSCRIPTION_CHANNEL, envelope);
   }
@@ -242,6 +243,9 @@ class BrokerPubSub {
   }
 
   publishMessage({ topic, payload, qos = 0, retain = false, dup = false } = {}) {
+    if ((qos || 0) > SUPPORTED_QOS || retain) {
+      console.log(`[BrokerPubSub] QoS ${qos || 0} 降级为 QoS ${SUPPORTED_QOS}，retain 不支持 (not supported)，按普通 QoS 0 消息转发`);
+    }
     const payloadBuffer = normalizePayload(payload);
     const envelope = {
       type: 'message',
@@ -249,9 +253,9 @@ class BrokerPubSub {
       topic,
       payload: payloadBuffer.toString('base64'),
       payloadEncoding: 'base64',
-      qos: qos || 0,
-      retain: Boolean(retain),
-      dup: Boolean(dup)
+      qos: SUPPORTED_QOS,
+      retain: false,
+      dup: false
     };
     return this._emit(BROKER_MESSAGE_CHANNEL, envelope);
   }
@@ -417,9 +421,9 @@ class BrokerPubSub {
 
     const payload = decodePayload(event);
     const meta = {
-      qos: event.qos || 0,
-      retain: Boolean(event.retain),
-      dup: Boolean(event.dup),
+      qos: SUPPORTED_QOS,
+      retain: false,
+      dup: false,
       source
     };
 

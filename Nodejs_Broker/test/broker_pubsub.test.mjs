@@ -192,3 +192,22 @@ test('publishes cross broker messages to local subscribers exactly once', async 
     assert.equal(envelope.nodeId, 'broker-a');
     assert.equal(envelope.payloadEncoding, 'base64');
 });
+
+
+test('publishMessage downgrades QoS and drops retain when forwarding cross-broker', async () => {
+    const network = createInMemoryNetwork();
+    const broker = await connectedBroker(network, 'broker-a');
+
+    await broker.publishMessage({
+        topic: 'space/retain',
+        payload: Buffer.from('hello'),
+        qos: 2,
+        retain: true,
+    });
+
+    const event = JSON.parse(
+        network.published.find(({ channel }) => channel === BROKER_MESSAGE_CHANNEL).message
+    );
+    assert.equal(event.qos, 0);
+    assert.equal(event.retain, false);
+});

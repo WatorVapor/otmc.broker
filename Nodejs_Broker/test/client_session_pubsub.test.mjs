@@ -69,7 +69,7 @@ test('ClientSession publishes subscribe/unsubscribe/publish/disconnect events', 
         nodeId: 'broker-session',
         clientId: 'session-client',
         topic: topicName,
-        qos: 1,
+        qos: 0,
     });
 
     session.handlePacket(socket, {
