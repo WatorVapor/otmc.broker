@@ -77,3 +77,9 @@ opencode run  Whitepaper-zh.md里面有大量的篇幅描述发布 ACL，想追�
 ```bash
 opencode run  根据Whitepaper-zh.md和当前的代码实现，生成plan.md，plan-ja.md，plan-zh.md 生成将来的计划文档，分成4个阶段，阶段1，阶段2，阶段3，阶段4 每个阶段大约1个月，优先级更低的都划归到阶段4，阶段1的优先级最高，阶段4的优先级最低。
 ```
+
+## 20261229
+```bash
+opencode run  签发端写入了扩展，但 Broker 未读取/执行，按证书扩展强制校验 SUBSCRIBE/PUBLISH，默认订阅 {T}/#，修改这个问题。
+```
+

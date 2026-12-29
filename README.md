@@ -247,12 +247,13 @@ cumulative:
 <h1>/<h2>/<h3>/#
 ```
 
-- A chain certificate that signed the challenge gets action `all`.
-- The other contributing certificates get action `read`.
-- `write` is never assigned. Publishing therefore requires a valid signature by
-  that certificate (normally the leaf).
-- Subscriptions must match a `read` or `all` entry.
-- The ACL is returned in the CONNACK as `userProperties.acl` (JSON).
+- Without a certificate ACL extension, a chain certificate that signed the
+  challenge gets action `all`, the other contributing certificates get `read`,
+  `write` is never assigned, and publishing requires a valid signature by that
+  certificate (normally the leaf).
+- Subscriptions must match a `read` or `all` entry (or the certificate `sub`
+  rules when the extension is present).
+- The effective ACL is returned in the CONNACK as `userProperties.acl` (JSON).
 
 Typical topics are therefore based on Base58 public-key hashes, for example
 `<space-hash>/<room-hash>/#`, not on certificate subject names.
@@ -261,9 +262,17 @@ The setup pages also embed an MQTT ACL rule template as certificate extension
 OID `1.3.6.1.4.1.99999.1.1` (UTF8 JSON) in the Space 1st-Level CA certificate.
 `Dashboard/SpaceService` detects that OID in a CSR, strips the same OID from the
 base extension file, and signs with `-copy_extensions copy` so the CSR
-extension is copied into the issued certificate. The broker's current runtime
-ACL is still derived from the certificate-chain hashes above; it does not read
-this extension yet.
+extension is copied into the issued certificate.
+
+On `AUTH`, `Nodejs_Broker` reads this extension from the verified certificate
+chain, validates `version`, `type`, `namespace`, `pub`, and `sub`, and expands
+`{T}` / `{I}` / `{L}` (legacy `{{top}}` / `{{intermediate}}` / `{{leaf}}`
+placeholders are also accepted) from the deepest three public-key hashes.
+Malformed extensions or rules escaping the `{T}` namespace are rejected. The
+broker uses the extension `sub` rules for `SUBSCRIBE` (defaulting to `{T}/#`
+when `sub` is absent) and intersects the extension `pub` rules with the
+signature-challenge layer ceiling for `PUBLISH`, so the certificate extension
+can only narrow permissions.
 
 ## Routing and service discovery
 

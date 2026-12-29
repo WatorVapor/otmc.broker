@@ -20,6 +20,7 @@ needed: every external dependency is mocked.
 | module | mocked dependencies |
 | --- | --- |
 | `client_acl.mjs` | none (console only) |
+| `certificate_acl.mjs` | none (pure DER/JSON ACL parsing and MQTT filter helpers) |
 | `client_collect.mjs` | none (console only) |
 | `client_topics.mjs` | none (console only) |
 | `config.mjs` | `fs`, `os` |
@@ -32,6 +33,8 @@ needed: every external dependency is mocked.
 ## Test layout
 
 - `client_acl.test.mjs` – per-client ACL map, overwrite/remove/clear.
+- `certificate_acl.test.mjs` – DER extension extraction, placeholder expansion,
+  ACL schema/namespace validation, and MQTT filter containment/intersection.
 - `client_collect.test.mjs` – connected clients and pending challenges.
 - `client_topics.test.mjs` – exact / `+` / `#` subscriptions, cleanup, and
   the current wildcard limitations.
@@ -40,6 +43,7 @@ needed: every external dependency is mocked.
 - `client_certificate.test.mjs` – chain rebuild, root pinning, expiry, leaf
   matching, and challenge-signature verification.
 - `client_session.test.mjs` – CONNECT/AUTH handshake, ACL generation,
+  certificate-embedded ACL enforcement on SUBSCRIBE/PUBLISH,
   SUBSCRIBE/UNSUBSCRIBE/PUBLISH handling, forwarding, PINGREQ/DISCONNECT and
   `delete()`.
 - `client_session_pubsub.test.mjs` – `ClientSession` publishes subscription,

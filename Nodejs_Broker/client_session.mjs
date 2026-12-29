@@ -5,6 +5,12 @@ import { ClientCollector } from './client_collect.mjs';
 import { ClientAcl } from './client_acl.mjs';
 import { ClientTopic } from './client_topics.mjs';
 import { brokerPubSub } from './broker_pubsub.mjs';
+import {
+  resolveAclExtension,
+  subscriptionAllowed,
+  topicMatchesAny,
+  intersectFilterLists
+} from './certificate_acl.mjs';
 
 const MQTT_5_OPTION = {
   protocolVersion: 5
@@ -71,6 +77,7 @@ class ClientSession {
       this.internal.collect.removeClient(clientId);
       this.internal.collect.removeChallenge(clientId);
       this.internal.acl.removeAcl(clientId);
+      this.internal.access.delete(clientId);
       const removedTopics = this.internal.topics.removeClient(clientId);
       if (removedTopics && removedTopics.length > 0) {
         brokerPubSub.publishDisconnect(clientId);
@@ -88,6 +95,7 @@ class ClientSessionInternal {
     this.collect = new ClientCollector();
     this.topics = new ClientTopic();
     this.acl = new ClientAcl();
+    this.access = new Map();
   }
 
   handleConnect(socket, packet, client) {
@@ -197,13 +205,40 @@ class ClientSessionInternal {
       this.sendConnack(socket, MQTT_5_REASON_CODE_NOT_AUTHORIZED);
       return;
     }
-    const aclConfig = getAclConfig(pubKeyHash,challengeHash);
+    let embeddedAcl = null;
+    try {
+      const aclExtensionJson = typeof cltCert.getAclExtensionJson === 'function'
+        ? cltCert.getAclExtensionJson()
+        : null;
+      if (aclExtensionJson !== null && aclExtensionJson !== undefined) {
+        embeddedAcl = resolveAclExtension(aclExtensionJson, pubKeyHash);
+      }
+    } catch (error) {
+      console.error('ClientSessionInternal:handleAuth:invalid certificate ACL extension:', error);
+      this.sendConnack(socket, MQTT_5_REASON_CODE_NOT_AUTHORIZED);
+      return;
+    }
+
+    const baseAcl = getAclConfig(pubKeyHash, challengeHash);
+    let aclConfig = baseAcl;
+    let policy = null;
+    if (embeddedAcl) {
+      const effective = buildEffectiveAclConfig(baseAcl, embeddedAcl);
+      aclConfig = effective.aclConfig;
+      policy = effective.policy;
+    }
+
     const properties = {
       userProperties: {
         acl: JSON.stringify(aclConfig)
       }
     };
     this.acl.addAcl(socket.clientId, aclConfig);
+    if (policy) {
+      this.access.set(socket.clientId, policy);
+    } else {
+      this.access.delete(socket.clientId);
+    }
     console.log('ClientSessionInternal:handleAuth:properties=<', properties, '>');
     this.sendConnack(socket, MQTT_5_REASON_CODE_SUCCESS, properties, false);
   }
@@ -226,27 +261,31 @@ class ClientSessionInternal {
 
   handleSubscribe(socket, packet) {
     const granted = [];
+    const policy = this.access.get(socket.clientId);
+    const acl = this.acl.getAcl(socket.clientId) || [];
 
     packet.subscriptions.forEach((sub) => {
       console.log('ClientSessionInternal:handleSubscribe:sub=<', sub, '>');
-      const allowed = [];
-      this.acl.getAcl(socket.clientId).forEach((aclEntry) => {
-        console.log('ClientSessionInternal:handleSubscribe:aclEntry=<', aclEntry, '>');
-        if (aclEntry.action === 'all' || aclEntry.action === 'read') {
-          allowed.push(aclEntry.topic);
-        }
-      });
+      let allowed;
+      if (policy) {
+        allowed = policy.sub;
+      } else {
+        allowed = [];
+        acl.forEach((aclEntry) => {
+          console.log('ClientSessionInternal:handleSubscribe:aclEntry=<', aclEntry, '>');
+          if (aclEntry.action === 'all' || aclEntry.action === 'read') {
+            allowed.push(aclEntry.topic);
+          }
+        });
+      }
       console.log('ClientSessionInternal:handleSubscribe:allowed=<', allowed, '>');
 
       let grantedQos = null;
-      for (const allowedTopic of allowed) {
-        if (matchTopic(sub.topic, allowedTopic)) {
-          grantedQos = sub.qos || 0;
-          console.log(`[Subscribe] ${socket.clientId} 订阅了: ${sub.topic}`);
-          this.topics.addSubscription(sub.topic,socket.clientId);
-          brokerPubSub.publishSubscribe(socket.clientId, sub.topic, grantedQos);
-          break;
-        }
+      if (subscriptionAllowed(sub.topic, allowed)) {
+        grantedQos = sub.qos || 0;
+        console.log(`[Subscribe] ${socket.clientId} 订阅了: ${sub.topic}`);
+        this.topics.addSubscription(sub.topic,socket.clientId);
+        brokerPubSub.publishSubscribe(socket.clientId, sub.topic, grantedQos);
       }
 
       if (grantedQos !== null) {
@@ -306,19 +345,27 @@ class ClientSessionInternal {
     const { topic, payload, qos, messageId } = packet;
     console.log(`[Publish] 来自 ${socket.clientId} -> 主题 [${topic}] qos=${qos} mid=${messageId}: ${payload.toString()}`);
 
-    const allowed = [];
-    this.acl.getAcl(socket.clientId).forEach((aclEntry) => {
-      console.log('ClientSessionInternal:handlePublish:aclEntry=<', aclEntry, '>');
-      if (aclEntry.action === 'all' || aclEntry.action === 'write') {
-        allowed.push(aclEntry.topic);
-      }
-    });
-    console.log('ClientSessionInternal:handlePublish:allowed=<', allowed, '>');
-
-    // 授权判定
+    const policy = this.access.get(socket.clientId);
+    const acl = this.acl.getAcl(socket.clientId) || [];
     let ok = false;
-    for (const allowedTopic of allowed) {
-      if (matchTopic(topic, allowedTopic)) { ok = true; break; }
+    if (policy) {
+      const layerOk = topicMatchesAny(topic, policy.layerPub);
+      const certOk = policy.certPub === null || topicMatchesAny(topic, policy.certPub);
+      ok = layerOk && certOk;
+      console.log('ClientSessionInternal:handlePublish:policy=<', policy, '> layerOk=<', layerOk, '> certOk=<', certOk, '>');
+    } else {
+      const allowed = [];
+      acl.forEach((aclEntry) => {
+        console.log('ClientSessionInternal:handlePublish:aclEntry=<', aclEntry, '>');
+        if (aclEntry.action === 'all' || aclEntry.action === 'write') {
+          allowed.push(aclEntry.topic);
+        }
+      });
+      console.log('ClientSessionInternal:handlePublish:allowed=<', allowed, '>');
+      // 授权判定
+      for (const allowedTopic of allowed) {
+        if (matchTopic(topic, allowedTopic)) { ok = true; break; }
+      }
     }
 
     if (ok) {
@@ -430,6 +477,55 @@ const getAclConfig = (pubKeyHash,challengeHash) => {
   }
   console.log('ClientSessionInternal:getAclConfig:aclConfig=<', aclConfig, '>');
   return aclConfig;
+};
+
+const buildEffectiveAclConfig = (baseAcl, embeddedAcl) => {
+  const layerPub = baseAcl
+    .filter((entry) => entry.action === 'all' || entry.action === 'write')
+    .map((entry) => entry.topic);
+  const certPub = embeddedAcl.pub;
+  const effectivePub = certPub === null
+    ? layerPub
+    : intersectFilterLists(layerPub, certPub);
+
+  const policy = {
+    sub: embeddedAcl.sub,
+    layerPub,
+    certPub,
+    pub: effectivePub,
+  };
+
+  const entries = new Map();
+  const addAction = (topic, action) => {
+    const existing = entries.get(topic);
+    if (!existing) {
+      entries.set(topic, { topic, action });
+      return;
+    }
+    if (existing.action !== action) {
+      existing.action = 'all';
+    }
+  };
+
+  for (const baseEntry of baseAcl) {
+    const readAllowed = subscriptionAllowed(baseEntry.topic, embeddedAcl.sub);
+    const baseWrite = baseEntry.action === 'all' || baseEntry.action === 'write';
+    const writeAllowed = baseWrite && subscriptionAllowed(baseEntry.topic, effectivePub);
+    if (readAllowed && writeAllowed) addAction(baseEntry.topic, 'all');
+    else if (readAllowed) addAction(baseEntry.topic, 'read');
+    else if (writeAllowed) addAction(baseEntry.topic, 'write');
+  }
+  for (const subTopic of embeddedAcl.sub) {
+    addAction(subTopic, 'read');
+  }
+  for (const pubTopic of effectivePub) {
+    addAction(pubTopic, 'write');
+  }
+
+  return {
+    aclConfig: Array.from(entries.values()),
+    policy,
+  };
 };
 
 const matchTopic = (topic, aclTopic) => {

@@ -2,9 +2,10 @@ import crypto from 'node:crypto';
 import { config } from './config.mjs';
 import bs58 from 'bs58';
 import { ClientCollector } from './client_collect.mjs';
+import { extractAclJsonFromCertificates } from './certificate_acl.mjs';
 
 
-const MAX_TIME_DIFF_MS = 5 * 60 * 1000; // 5 minutes in milliseconds
+const MAX_TIME_DIFF_MS = 60 * 1000; // 1 minute in milliseconds
 
 class ClientCertificate {
   constructor(clientCert,clientId) {
@@ -18,6 +19,9 @@ class ClientCertificate {
   }
   verifySignature(challenges) {
     return this.internal.verifySignature(challenges);
+  }
+  getAclExtensionJson() {
+    return this.internal.getAclExtensionJson();
   }
 }
 
@@ -238,5 +242,12 @@ class ClientCertificateInternal {
     }
     console.log('getPublicKeyHash:allHashes=<', allHashes, '>');
     return allHashes;
+  }
+
+  getAclExtensionJson() {
+    if (this.fullChain.length === 0) {
+      return null;
+    }
+    return extractAclJsonFromCertificates(this.fullChain);
   }
 }

@@ -18,6 +18,7 @@ const certificateState = {
     pubKeyHash: ['hash-1', 'hash-2', 'hash-3', 'hash-4'],
     verified: new Set(['hash-2']),
     challenges: null,
+    aclExtensionJson: null,
 };
 
 class FakeClientCertificate {
@@ -36,6 +37,10 @@ class FakeClientCertificate {
     verifySignature(challenges) {
         certificateState.challenges = challenges;
         return certificateState.verified;
+    }
+
+    getAclExtensionJson() {
+        return certificateState.aclExtensionJson;
     }
 }
 
@@ -132,6 +137,7 @@ beforeEach(() => {
     certificateState.pubKeyHash = ['hash-1', 'hash-2', 'hash-3', 'hash-4'];
     certificateState.verified = new Set(['hash-2']);
     certificateState.challenges = null;
+    certificateState.aclExtensionJson = null;
     logs.length = 0;
     errorLogs.length = 0;
 });
@@ -340,6 +346,203 @@ test('AUTH accepts the certificate under every supported alias', () => {
 
         assert.equal(onlyPacket(socket).reasonCode, REASON_SUCCESS, alias);
         assert.equal(certificateState.certArgs.clientCert, `PEM-${alias}`);
+    }
+});
+
+function authenticate(session, socket) {
+    session.handlePacket(socket, {
+        cmd: 'auth',
+        properties: {
+            authenticationMethod: 'certchain',
+            authenticationData: JSON.stringify(authData()),
+        },
+    });
+    const connack = onlyPacket(socket);
+    socket.writes.length = 0;
+    return connack;
+}
+
+test('AUTH enforces a certificate-embedded sub ACL on SUBSCRIBE', () => {
+    const socket = createSocket();
+    socket.clientId = 'client-1';
+    const session = new ClientSession(socket);
+    const T = 'hash-2';
+    const I = 'hash-3';
+    certificateState.verified = new Set(['hash-4']);
+    certificateState.aclExtensionJson = JSON.stringify({
+        version: 1,
+        type: 'ceiling',
+        namespace: '{T}',
+        pub: ['{T}/{I}/{L}/#'],
+        sub: [`{T}/{I}/#`],
+    });
+
+    const connack = authenticate(session, socket);
+    assert.equal(connack.reasonCode, REASON_SUCCESS);
+
+    session.handlePacket(socket, {
+        cmd: 'subscribe',
+        messageId: 21,
+        subscriptions: [
+            { topic: `${T}/${I}/a`, qos: 1 },
+            { topic: `${T}/other`, qos: 1 },
+            { topic: `${T}/#`, qos: 1 },
+        ],
+    });
+
+    const suback = onlyPacket(socket);
+    assert.deepEqual(suback.granted, [1, REASON_NOT_AUTHORIZED, REASON_NOT_AUTHORIZED]);
+    assert.deepEqual(session.internal.topics.getSubscriptions(`${T}/${I}/a`), ['client-1']);
+    assert.deepEqual(session.internal.topics.getSubscriptions(`${T}/other`), []);
+});
+
+test('AUTH defaults embedded subscription to {T}/# when sub is absent', () => {
+    const socket = createSocket();
+    socket.clientId = 'client-1';
+    const session = new ClientSession(socket);
+    const T = 'hash-2';
+    certificateState.verified = new Set(['hash-4']);
+    certificateState.aclExtensionJson = JSON.stringify({
+        version: 1,
+        type: 'ceiling',
+        namespace: '{{top}}',
+        pub: ['{{top}}/{{intermediate}}/{{leaf}}/#'],
+    });
+
+    assert.equal(authenticate(session, socket).reasonCode, REASON_SUCCESS);
+
+    session.handlePacket(socket, {
+        cmd: 'subscribe',
+        messageId: 22,
+        subscriptions: [
+            { topic: `${T}/anything/deep`, qos: 0 },
+            { topic: 'other-space/#', qos: 0 },
+        ],
+    });
+
+    assert.deepEqual(onlyPacket(socket).granted, [0, REASON_NOT_AUTHORIZED]);
+});
+
+test('AUTH embedded pub ACL narrows PUBLISH but cannot exceed the layer ceiling', () => {
+    const socket = createSocket();
+    socket.clientId = 'client-1';
+    const session = new ClientSession(socket);
+    const T = 'hash-2';
+    const I = 'hash-3';
+    const L = 'hash-4';
+    certificateState.verified = new Set([L]);
+    certificateState.aclExtensionJson = JSON.stringify({
+        version: 1,
+        type: 'ceiling',
+        namespace: '{T}',
+        // Narrower than the layer ceiling for the leaf path.
+        pub: [`{T}/{I}/{L}/allowed/#`],
+        sub: [`{T}/#`],
+    });
+
+    assert.equal(authenticate(session, socket).reasonCode, REASON_SUCCESS);
+
+    session.handlePacket(socket, {
+        cmd: 'publish',
+        topic: `${T}/${I}/${L}/allowed/x`,
+        payload: Buffer.from('ok'),
+        qos: 1,
+        messageId: 23,
+    });
+    let ack = onlyPacket(socket);
+    assert.equal(ack.reasonCode, REASON_SUCCESS);
+    socket.writes.length = 0;
+
+    session.handlePacket(socket, {
+        cmd: 'publish',
+        topic: `${T}/${I}/${L}/denied`,
+        payload: Buffer.from('no'),
+        qos: 1,
+        messageId: 24,
+    });
+    ack = onlyPacket(socket);
+    assert.equal(ack.reasonCode, REASON_NOT_AUTHORIZED);
+    socket.writes.length = 0;
+
+    // A broad cert pub rule must still be bounded by the leaf layer ceiling.
+    certificateState.aclExtensionJson = JSON.stringify({
+        version: 1,
+        type: 'ceiling',
+        namespace: '{T}',
+        pub: [`{T}/#`],
+        sub: [`{T}/#`],
+    });
+    const socket2 = createSocket();
+    socket2.clientId = 'client-2';
+    const session2 = new ClientSession(socket2);
+    assert.equal(authenticate(session2, socket2).reasonCode, REASON_SUCCESS);
+
+    session2.handlePacket(socket2, {
+        cmd: 'publish',
+        topic: `${T}/outside-leaf`,
+        payload: Buffer.from('no'),
+        qos: 1,
+        messageId: 25,
+    });
+    assert.equal(onlyPacket(socket2).reasonCode, REASON_NOT_AUTHORIZED);
+    socket2.writes.length = 0;
+
+    session2.handlePacket(socket2, {
+        cmd: 'publish',
+        topic: `${T}/${I}/${L}/inside`,
+        payload: Buffer.from('yes'),
+        qos: 1,
+        messageId: 26,
+    });
+    assert.equal(onlyPacket(socket2).reasonCode, REASON_SUCCESS);
+});
+
+test('AUTH returns the effective ACL from the certificate extension in CONNACK', () => {
+    const socket = createSocket();
+    socket.clientId = 'client-1';
+    const session = new ClientSession(socket);
+    const T = 'hash-2';
+    const I = 'hash-3';
+    const L = 'hash-4';
+    certificateState.verified = new Set([L]);
+    certificateState.aclExtensionJson = JSON.stringify({
+        version: 1,
+        type: 'ceiling',
+        namespace: '{T}',
+        pub: [`{T}/{I}/${L}/#`],
+        sub: [`{T}/${I}/#`],
+    });
+
+    const connack = authenticate(session, socket);
+    const acl = JSON.parse(connack.properties.userProperties.acl);
+    assert.ok(acl.some((e) => e.topic === `${T}/${I}/#` && e.action === 'read'));
+    assert.ok(acl.some((e) => e.topic === `${T}/${I}/${L}/#` && e.action === 'all'));
+});
+
+test('AUTH rejects malformed or cross-Space embedded ACL extensions', () => {
+    const cases = [
+        '{not-json',
+        JSON.stringify({ version: 1, type: 'ceiling', namespace: '{T}', sub: ['other/#'] }),
+        JSON.stringify({ version: 1, type: 'ceiling', namespace: '{I}' }),
+        JSON.stringify({ version: 2, type: 'ceiling', namespace: '{T}' }),
+    ];
+    for (const aclExtensionJson of cases) {
+        certificateState.aclExtensionJson = aclExtensionJson;
+        const socket = createSocket();
+        socket.clientId = 'client-1';
+        const session = new ClientSession(socket);
+
+        session.handlePacket(socket, {
+            cmd: 'auth',
+            properties: {
+                authenticationMethod: 'certchain',
+                authenticationData: JSON.stringify(authData()),
+            },
+        });
+
+        const connack = onlyPacket(socket);
+        assert.equal(connack.reasonCode, REASON_NOT_AUTHORIZED, aclExtensionJson);
+        assert.equal(session.internal.acl.getAcl('client-1'), undefined);
     }
 });
 

@@ -8,14 +8,14 @@ const message = (antd && antd.message) || {
 };
 
 // MQTT ACL 规则模板：写入 Space 1st-Level CA 证书的扩展 1.3.6.1.4.1.99999.1.1。
-// 占位符 {{top}}/{{intermediate}}/{{leaf}} 由 Broker 按证书链的 pubKeyHash 填充。
+// 占位符 {T}/{I}/{L} 由 Broker 按证书链的 pubKeyHash 填充（同时兼容旧模板 {{top}}/{{intermediate}}/{{leaf}}）。
 const MQTT_ACL_OID = '1.3.6.1.4.1.99999.1.1';
 const DEFAULT_MQTT_ACL_RULE = {
   version: 1,
   type: 'ceiling',
-  namespace: '{{top}}',
-  pub: ['{{top}}/{{intermediate}}/{{leaf}}/#'],
-  sub: ['{{top}}/#'],
+  namespace: '{T}',
+  pub: ['{T}/{I}/{L}/#'],
+  sub: ['{T}/#'],
 };
 const DEFAULT_MQTT_ACL_TEXT = JSON.stringify(DEFAULT_MQTT_ACL_RULE, null, 2);
 
