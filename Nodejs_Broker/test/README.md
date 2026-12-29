@@ -42,7 +42,7 @@ needed: every external dependency is mocked.
   Valkey / Redis configuration shape.
 - `client_certificate.test.mjs` – chain rebuild, root pinning, expiry, leaf
   matching, and challenge-signature verification.
-- `client_session.test.mjs` – CONNECT/AUTH handshake, ACL generation,
+- `client_session.test.mjs` – CONNECT/AUTH handshake, default and
   certificate-embedded ACL enforcement on SUBSCRIBE/PUBLISH,
   SUBSCRIBE/UNSUBSCRIBE/PUBLISH handling, forwarding, PINGREQ/DISCONNECT and
   `delete()`.

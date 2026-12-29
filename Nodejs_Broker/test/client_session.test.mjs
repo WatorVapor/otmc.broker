@@ -19,6 +19,7 @@ const certificateState = {
     verified: new Set(['hash-2']),
     challenges: null,
     aclExtensionJson: null,
+    aclExtensionError: null,
 };
 
 class FakeClientCertificate {
@@ -40,6 +41,9 @@ class FakeClientCertificate {
     }
 
     getAclExtensionJson() {
+        if (certificateState.aclExtensionError) {
+            throw certificateState.aclExtensionError;
+        }
         return certificateState.aclExtensionJson;
     }
 }
@@ -138,6 +142,7 @@ beforeEach(() => {
     certificateState.verified = new Set(['hash-2']);
     certificateState.challenges = null;
     certificateState.aclExtensionJson = null;
+    certificateState.aclExtensionError = null;
     logs.length = 0;
     errorLogs.length = 0;
 });
@@ -279,7 +284,7 @@ test('AUTH with missing or empty challenges is rejected without calling verifySi
     }
 });
 
-test('AUTH with a valid chain and signature returns CONNACK with the computed ACL', () => {
+test('AUTH with a valid chain and signature returns CONNACK with the default ACL when no extension is present', () => {
     const socket = createSocket();
     socket.clientId = 'client-1';
     const session = new ClientSession(socket);
@@ -306,11 +311,54 @@ test('AUTH with a valid chain and signature returns CONNACK with the computed AC
 
     const acl = JSON.parse(connack.properties.userProperties.acl);
     assert.deepEqual(acl, [
-        { topic: 'hash-2/#', action: 'all' },
+        { topic: 'hash-2/#', action: 'read' },
         { topic: 'hash-2/hash-3/#', action: 'read' },
-        { topic: 'hash-2/hash-3/hash-4/#', action: 'read' },
+        { topic: 'hash-2/hash-3/hash-4/#', action: 'all' },
     ]);
     assert.deepEqual(session.internal.acl.getAcl('client-1'), acl);
+});
+
+test('AUTH without a certificate ACL extension applies default sub {T}/# and pub {T}/{I}/{L}/#', () => {
+    const socket = createSocket();
+    socket.clientId = 'client-1';
+    const session = new ClientSession(socket);
+    const T = 'default-top';
+    const I = 'default-inter';
+    const L = 'default-leaf';
+    certificateState.pubKeyHash = ['default-root', T, I, L];
+    certificateState.verified = new Set([L]);
+
+    assert.equal(authenticate(session, socket).reasonCode, REASON_SUCCESS);
+
+    session.handlePacket(socket, {
+        cmd: 'subscribe',
+        messageId: 31,
+        subscriptions: [
+            { topic: `${T}/#`, qos: 1 },
+            { topic: 'other-space/#', qos: 1 },
+        ],
+    });
+    assert.deepEqual(onlyPacket(socket).granted, [1, REASON_NOT_AUTHORIZED]);
+    socket.writes.length = 0;
+
+    session.handlePacket(socket, {
+        cmd: 'publish',
+        topic: `${T}/${I}/${L}/ok`,
+        payload: Buffer.from('ok'),
+        qos: 1,
+        messageId: 32,
+    });
+    assert.equal(onlyPacket(socket).reasonCode, REASON_SUCCESS);
+    socket.writes.length = 0;
+
+    session.handlePacket(socket, {
+        cmd: 'publish',
+        topic: `${T}/${I}/denied`,
+        payload: Buffer.from('no'),
+        qos: 1,
+        messageId: 33,
+    });
+    assert.equal(onlyPacket(socket).reasonCode, REASON_NOT_AUTHORIZED);
 });
 
 test('AUTH accepts authenticationData as a Buffer', () => {
@@ -519,31 +567,40 @@ test('AUTH returns the effective ACL from the certificate extension in CONNACK',
     assert.ok(acl.some((e) => e.topic === `${T}/${I}/${L}/#` && e.action === 'all'));
 });
 
-test('AUTH rejects malformed or cross-Space embedded ACL extensions', () => {
-    const cases = [
+test('AUTH falls back to the default ACL when an embedded ACL extension is unreadable or invalid', () => {
+    const errorCases = [
         '{not-json',
         JSON.stringify({ version: 1, type: 'ceiling', namespace: '{T}', sub: ['other/#'] }),
         JSON.stringify({ version: 1, type: 'ceiling', namespace: '{I}' }),
         JSON.stringify({ version: 2, type: 'ceiling', namespace: '{T}' }),
     ];
-    for (const aclExtensionJson of cases) {
+    for (const aclExtensionJson of errorCases) {
         certificateState.aclExtensionJson = aclExtensionJson;
         const socket = createSocket();
         socket.clientId = 'client-1';
         const session = new ClientSession(socket);
 
-        session.handlePacket(socket, {
-            cmd: 'auth',
-            properties: {
-                authenticationMethod: 'certchain',
-                authenticationData: JSON.stringify(authData()),
-            },
-        });
-
-        const connack = onlyPacket(socket);
-        assert.equal(connack.reasonCode, REASON_NOT_AUTHORIZED, aclExtensionJson);
-        assert.equal(session.internal.acl.getAcl('client-1'), undefined);
+        const connack = authenticate(session, socket);
+        assert.equal(connack.reasonCode, REASON_SUCCESS, aclExtensionJson);
+        assert.deepEqual(JSON.parse(connack.properties.userProperties.acl), [
+            { topic: 'hash-2/#', action: 'read' },
+            { topic: 'hash-2/hash-3/#', action: 'read' },
+            { topic: 'hash-2/hash-3/hash-4/#', action: 'all' },
+        ]);
     }
+
+    certificateState.aclExtensionJson = null;
+    certificateState.aclExtensionError = new Error('MQTT ACL extension is not a UTF8String');
+    const socket = createSocket();
+    socket.clientId = 'client-1';
+    const session = new ClientSession(socket);
+    const connack = authenticate(session, socket);
+    assert.equal(connack.reasonCode, REASON_SUCCESS);
+    assert.deepEqual(JSON.parse(connack.properties.userProperties.acl), [
+        { topic: 'hash-2/#', action: 'read' },
+        { topic: 'hash-2/hash-3/#', action: 'read' },
+        { topic: 'hash-2/hash-3/hash-4/#', action: 'all' },
+    ]);
 });
 
 // ---------------------------------------------------------------------------

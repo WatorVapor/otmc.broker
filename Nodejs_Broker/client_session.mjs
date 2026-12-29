@@ -7,6 +7,7 @@ import { ClientTopic } from './client_topics.mjs';
 import { brokerPubSub } from './broker_pubsub.mjs';
 import {
   resolveAclExtension,
+  resolveDefaultAclExtension,
   subscriptionAllowed,
   topicMatchesAny,
   intersectFilterLists
@@ -207,26 +208,27 @@ class ClientSessionInternal {
     }
     let embeddedAcl = null;
     try {
-      const aclExtensionJson = typeof cltCert.getAclExtensionJson === 'function'
-        ? cltCert.getAclExtensionJson()
-        : null;
-      if (aclExtensionJson !== null && aclExtensionJson !== undefined) {
-        embeddedAcl = resolveAclExtension(aclExtensionJson, pubKeyHash);
+      try {
+        const aclExtensionJson = typeof cltCert.getAclExtensionJson === 'function'
+          ? cltCert.getAclExtensionJson()
+          : null;
+        embeddedAcl = (aclExtensionJson !== null && aclExtensionJson !== undefined)
+          ? resolveAclExtension(aclExtensionJson, pubKeyHash)
+          : resolveDefaultAclExtension(pubKeyHash);
+      } catch (error) {
+        console.error('ClientSessionInternal:handleAuth:unreadable certificate ACL extension, using default ACL:', error);
+        embeddedAcl = resolveDefaultAclExtension(pubKeyHash);
       }
     } catch (error) {
-      console.error('ClientSessionInternal:handleAuth:invalid certificate ACL extension:', error);
+      console.error('ClientSessionInternal:handleAuth:failed to resolve default ACL:', error);
       this.sendConnack(socket, MQTT_5_REASON_CODE_NOT_AUTHORIZED);
       return;
     }
 
     const baseAcl = getAclConfig(pubKeyHash, challengeHash);
-    let aclConfig = baseAcl;
-    let policy = null;
-    if (embeddedAcl) {
-      const effective = buildEffectiveAclConfig(baseAcl, embeddedAcl);
-      aclConfig = effective.aclConfig;
-      policy = effective.policy;
-    }
+    const effective = buildEffectiveAclConfig(baseAcl, embeddedAcl);
+    const aclConfig = effective.aclConfig;
+    const policy = effective.policy;
 
     const properties = {
       userProperties: {

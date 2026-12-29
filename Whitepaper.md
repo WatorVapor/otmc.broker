@@ -416,7 +416,7 @@ OTMC focuses on small-scale, independently managed IoT environments.
 - Node operators are responsible for the deployment, resources, SLA, rate limiting, abuse handling, and compliance of Broker and Valkey/Redis.
 - Anyone can use OTMC code to build a cluster entirely of their own; independent clusters have no default relationship with the project's official/reference cluster.
 
-Each Space certificate carries its Space ACL (including publish and subscribe rules) in a custom X.509 extension field. When no custom subscription rules are written, the subscription permission defaults to the base permission `{T}/#`; the Space Owner can customize the subscription ACL in the certificate. The ACL is therefore bound to the Space identity and travels with the certificate chain; brokers enforce one Space's policy without needing a centralized ACL database.
+Each Space certificate carries its Space ACL (including publish and subscribe rules) in a custom X.509 extension field. When the Space top-level certificate has no custom extension field, or the field is unreadable or invalid, the Broker applies the default ACL rule `{ version: 1, type: "ceiling", namespace: "{T}", pub: ["{T}/{I}/{L}/#"], sub: ["{T}/#"] }`. When custom subscription rules are written without `sub`, the subscription permission defaults to the base permission `{T}/#`; the Space Owner can customize the subscription ACL in the certificate. The ACL is therefore bound to the Space identity and travels with the certificate chain; brokers enforce one Space's policy without needing a centralized ACL database.
 
 Space ownership is cryptographically controlled. Owner key recovery and ownership transfer are intentionally not supported in the current design.
 

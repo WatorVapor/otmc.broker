@@ -247,12 +247,12 @@ cumulative:
 <h1>/<h2>/<h3>/#
 ```
 
-- Without a certificate ACL extension, a chain certificate that signed the
-  challenge gets action `all`, the other contributing certificates get `read`,
-  `write` is never assigned, and publishing requires a valid signature by that
-  certificate (normally the leaf).
-- Subscriptions must match a `read` or `all` entry (or the certificate `sub`
-  rules when the extension is present).
+- When the Space top-level certificate has no certificate ACL extension, the
+  broker applies the default ceiling ACL
+  `{ version: 1, type: "ceiling", namespace: "{T}", pub: ["{T}/{I}/{L}/#"], sub: ["{T}/#"] }`.
+  Publishing is still bounded by the signature-challenge layer ceiling.
+- Subscriptions must match the certificate `sub` rules (default `{T}/#` when
+  no extension is present).
 - The effective ACL is returned in the CONNACK as `userProperties.acl` (JSON).
 
 Typical topics are therefore based on Base58 public-key hashes, for example
@@ -268,11 +268,11 @@ On `AUTH`, `Nodejs_Broker` reads this extension from the verified certificate
 chain, validates `version`, `type`, `namespace`, `pub`, and `sub`, and expands
 `{T}` / `{I}` / `{L}` (legacy `{{top}}` / `{{intermediate}}` / `{{leaf}}`
 placeholders are also accepted) from the deepest three public-key hashes.
-Malformed extensions or rules escaping the `{T}` namespace are rejected. The
-broker uses the extension `sub` rules for `SUBSCRIBE` (defaulting to `{T}/#`
-when `sub` is absent) and intersects the extension `pub` rules with the
-signature-challenge layer ceiling for `PUBLISH`, so the certificate extension
-can only narrow permissions.
+When no extension is present, or an embedded extension is unreadable,
+malformed, or escapes the `{T}` namespace, the default ACL above is used. The broker uses the
+`sub` rules for `SUBSCRIBE` (defaulting to `{T}/#` when `sub` is absent) and
+intersects the `pub` rules with the signature-challenge layer ceiling for
+`PUBLISH`, so the certificate extension can only narrow permissions.
 
 ## Routing and service discovery
 

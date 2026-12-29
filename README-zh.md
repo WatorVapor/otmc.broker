@@ -188,15 +188,17 @@ Broker 根据 root-first 链上的 `pubKeyHash.slice(-3)` 构建运行时 ACL，
 <h1>/<h2>/<h3>/#
 ```
 
-- 未携带证书内嵌 ACL 扩展时，签署了 challenge 的链上证书获得动作 `all`，其他参与的证书获得动作 `read`，不会分配 `write`；因此发布需要由该证书（通常是 leaf）提供有效签名。
-- 订阅必须匹配 `read` 或 `all` 条目（携带证书扩展时则匹配扩展中的 `sub` 规则）。
+- 当 Space 顶级证书中没有写入证书 ACL 扩展，或扩展无法读取、格式错误、越出 `{T}` 命名空间时，Broker 使用默认 ceiling ACL
+  `{ version: 1, type: "ceiling", namespace: "{T}", pub: ["{T}/{I}/{L}/#"], sub: ["{T}/#"] }`；
+  发布权限仍受签名挑战决定的层级上限约束。
+- 订阅必须匹配证书中的 `sub` 规则（没有可用扩展时默认为 `{T}/#`）。
 - 最终生效的 ACL 在 CONNACK 中以 `userProperties.acl`（JSON）返回。
 
 因此典型 topic 基于 Base58 公钥哈希，例如 `<space-hash>/<room-hash>/#`，而不是证书 subject 名称。
 
 Setup 页面还会把 MQTT ACL 规则模板作为证书扩展 OID `1.3.6.1.4.1.99999.1.1`（UTF8 JSON）写入 Space 1st-Level CA 证书。`Dashboard/SpaceService` 会检测 CSR 中的该 OID，从基础扩展文件中移除同一个 OID，并使用 `-copy_extensions copy` 签名，从而把 CSR 扩展复制到签发的证书中。
 
-Broker 在 `AUTH` 阶段从已校验的证书链中读取该扩展，校验 `version`、`type`、`namespace`、`pub`、`sub`，并按最深三张证书的公钥哈希展开 `{T}` / `{I}` / `{L}`（同时兼容旧的 `{{top}}` / `{{intermediate}}` / `{{leaf}}` 占位符）。畸形扩展或越出 `{T}` 命名空间的规则会被拒绝。Broker 使用扩展中的 `sub` 规则强制校验 `SUBSCRIBE`（未声明 `sub` 时默认 `{T}/#`），并将扩展中的 `pub` 规则与签名挑战决定的层级上限取交集来校验 `PUBLISH`，因此证书扩展只能收窄权限，不能放大权限。
+Broker 在 `AUTH` 阶段从已校验的证书链中读取该扩展，校验 `version`、`type`、`namespace`、`pub`、`sub`，并按最深三张证书的公钥哈希展开 `{T}` / `{I}` / `{L}`（同时兼容旧的 `{{top}}` / `{{intermediate}}` / `{{leaf}}` 占位符）。当扩展无法读取、格式畸形或规则越出 `{T}` 命名空间时，回退使用上面的默认 ACL。Broker 使用 `sub` 规则强制校验 `SUBSCRIBE`（未声明 `sub` 时默认 `{T}/#`），并将 `pub` 规则与签名挑战决定的层级上限取交集来校验 `PUBLISH`，因此证书扩展只能收窄权限，不能放大权限。
 
 ## 路由与服务发现
 

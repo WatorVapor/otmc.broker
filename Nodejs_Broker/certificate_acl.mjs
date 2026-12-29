@@ -19,6 +19,15 @@
 
 export const MQTT_ACL_OID = '1.3.6.1.4.1.99999.1.1';
 
+// Used when the Space 1st-Level CA certificate does not carry the ACL extension.
+export const DEFAULT_ACL_EXTENSION = Object.freeze({
+  version: 1,
+  type: 'ceiling',
+  namespace: '{T}',
+  pub: Object.freeze(['{T}/{I}/{L}/#']),
+  sub: Object.freeze(['{T}/#']),
+});
+
 const PLACEHOLDERS = [
   ['{{intermediate}}', 'I'],
   ['{{top}}', 'T'],
@@ -304,6 +313,14 @@ export function resolveAclExtension(jsonText, pubKeyHash) {
     sub,
     pub,
   };
+}
+
+/**
+ * Resolve the default ACL used when the Space top-level certificate has no
+ * embedded ACL extension.
+ */
+export function resolveDefaultAclExtension(pubKeyHash) {
+  return resolveAclExtension(JSON.stringify(DEFAULT_ACL_EXTENSION), pubKeyHash);
 }
 
 // ---------------------------------------------------------------------------

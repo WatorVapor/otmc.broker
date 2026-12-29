@@ -83,3 +83,19 @@ opencode run  根据Whitepaper-zh.md和当前的代码实现，生成plan.md，p
 opencode run  签发端写入了扩展，但 Broker 未读取/执行，按证书扩展强制校验 SUBSCRIBE/PUBLISH，默认订阅 {T}/#，修改这个问题。
 ```
 
+```bash
+opencode run  如果Space顶级证书里面没有写入自定义字段，使用默认的ACL规则。默认规则是" 
+{
+  "version": 1,
+  "type": "ceiling",
+  "namespace": "{T}",
+  "pub": ["{T}/{I}/{L}/#"],
+  "sub": ["{T}/#"]
+}
+"
+```
+
+```bash
+opencode run  如果Space顶级证书里面有写入自定义字段，无法读取的时候也使用Broker默认的ACL规则。
+
+```

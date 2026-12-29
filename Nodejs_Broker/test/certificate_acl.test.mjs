@@ -6,9 +6,11 @@ mock.method(console, 'error', () => {});
 
 const {
   MQTT_ACL_OID,
+  DEFAULT_ACL_EXTENSION,
   extractAclJsonFromCertificate,
   extractAclJsonFromCertificates,
   resolveAclExtension,
+  resolveDefaultAclExtension,
   topicMatchesFilter,
   topicMatchesAny,
   filterCovers,
@@ -160,6 +162,23 @@ test('resolves both {T}/{I}/{L} and legacy {{top}}/{{intermediate}}/{{leaf}} pla
   assert.equal(legacy.namespace, T);
   assert.deepEqual(legacy.pub, [`${T}/${I}/${L}/#`]);
   assert.deepEqual(legacy.sub, [`${T}/#`]);
+});
+
+test('resolves the default ACL rule when the certificate has no extension', () => {
+  assert.deepEqual(DEFAULT_ACL_EXTENSION, {
+    version: 1,
+    type: 'ceiling',
+    namespace: '{T}',
+    pub: ['{T}/{I}/{L}/#'],
+    sub: ['{T}/#'],
+  });
+  assert.deepEqual(resolveDefaultAclExtension(HASHES), {
+    version: 1,
+    type: 'ceiling',
+    namespace: T,
+    pub: [`${T}/${I}/${L}/#`],
+    sub: [`${T}/#`],
+  });
 });
 
 test('defaults sub to {T}/# when absent and pub to null when absent', () => {
