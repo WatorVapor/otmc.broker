@@ -1,8 +1,8 @@
 services:
-  haproxy:
+  haproxy-gate:
     #image: haproxy:lts-alpine
     build: ./HAProxy_Gate
-    container_name: otmc-haproxy
+    container_name: otmc-haproxy-gate
     volumes:
       - ./HAProxy_Gate/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
       - ./HAProxy_Gate/lua:/usr/local/etc/haproxy/lua:ro
@@ -28,8 +28,8 @@ services:
         reservations:
           memory: 32M
 
-  haproxy-syncbackend:
-    container_name: otmc-haproxy-syncbackend
+  haproxy-sync-backend:
+    container_name: otmc-haproxy-sync-backend
     image: node:26
     volumes:
       - ./HAProxy_Gate/dynamic-backend:/app
@@ -58,7 +58,7 @@ services:
       - otmc-broker:/var/run/otmc/
     network_mode : "host"
     depends_on:
-      - haproxy
+      - haproxy-gate
     deploy:
       resources:
         limits:
@@ -80,21 +80,6 @@ services:
     working_dir: /app
     command: node ./index.mjs
     network_mode : "host"
-    deploy:
-      resources:
-        limits:
-          cpus: '0.25'
-          memory: 256M
-        reservations:
-          memory: 32M
-
-  valkey:
-    image: valkey/valkey:9.1
-    container_name: otmc-valkey
-    volumes:
-      - ./valkey/valkey.conf:/etc/valkey/valkey.conf
-      - ./valkey_data:/data
-    command: valkey -c /etc/valkey/valkey.conf
     deploy:
       resources:
         limits:
