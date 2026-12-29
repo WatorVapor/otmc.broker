@@ -22,6 +22,10 @@ const MQTT_5_REASON_CODE_SUCCESS = 0x00;
 const MQTT_5_REASON_CODE_NO_SUBSCRIPTION_EXISTED = 0x11;
 const MQTT_5_REASON_CODE_NOT_AUTHORIZED = 0x87;
 const MQTT_5_GRANTED_CODE_NOT_AUTHORIZED = 0x87;
+const MQTT_5_REASON_CODE_RETAIN_NOT_SUPPORTED = 0x9a;
+const MQTT_5_REASON_CODE_UNSPECIFIED_ERROR = 0x80;
+// This broker only delivers at QoS 0. QoS 1/2 are accepted and downgraded.
+const SUPPORTED_QOS = 0;
 
 const CLIENT_ID_BYTE_LENGTH = 8;
 
@@ -53,6 +57,9 @@ class ClientSession {
         break;
       case 'unsubscribe':
         this.internal.handleUnsubscribe(socket, packet);
+        break;
+      case 'pubrel':
+        this.internal.handlePubrel(socket, packet);
         break;
       case 'pingreq':
         this.internal.handlePingreq(socket);
@@ -102,6 +109,13 @@ class ClientSessionInternal {
 
   handleConnect(socket, packet, client) {
     console.log('ClientSessionInternal:handleConnect:packet=<', packet, '>');
+    if (packet.will) {
+      console.log('ClientSessionInternal:handleConnect:will messages are not supported, rejecting connection');
+      this.sendConnack(socket, MQTT_5_REASON_CODE_UNSPECIFIED_ERROR, {
+        reasonString: 'Will messages are not supported'
+      });
+      return;
+    }
     const fromClientId = packet.clientId || `client_${crypto.randomBytes(CLIENT_ID_BYTE_LENGTH).toString('base64url')}`;
     const clientIdBroker = `${fromClientId}_broker_${crypto.randomBytes(CLIENT_ID_BYTE_LENGTH).toString('base64url')}`;
     console.log('ClientSessionInternal:handleConnect:clientId=<', clientIdBroker, '>');
@@ -279,6 +293,8 @@ class ClientSessionInternal {
     const policy = effective.policy;
 
     const properties = {
+      maximumQoS: SUPPORTED_QOS,
+      retainAvailable: false,
       userProperties: {
         acl: JSON.stringify(aclConfig)
       }
@@ -333,7 +349,10 @@ class ClientSessionInternal {
       let grantedQos = null;
       const withinSpace = !policy || filterInNamespace(sub.topic, policy.namespace);
       if (withinSpace && subscriptionAllowed(sub.topic, allowed)) {
-        grantedQos = sub.qos || 0;
+        if ((sub.qos || 0) > SUPPORTED_QOS) {
+          console.log(`[Subscribe] ${socket.clientId} 请求 QoS ${sub.qos}，降级为 QoS ${SUPPORTED_QOS}: ${sub.topic}`);
+        }
+        grantedQos = SUPPORTED_QOS;
         console.log(`[Subscribe] ${socket.clientId} 订阅了: ${sub.topic}`);
         this.topics.addSubscription(sub.topic,socket.clientId);
         brokerPubSub.publishSubscribe(socket.clientId, sub.topic, grantedQos);
@@ -393,11 +412,13 @@ class ClientSessionInternal {
 
 
   handlePublish(socket, packet) {
-    const { topic, payload, qos, messageId } = packet;
-    console.log(`[Publish] 来自 ${socket.clientId} -> 主题 [${topic}] qos=${qos} mid=${messageId}: ${payload.toString()}`);
+    const { topic, payload, messageId } = packet;
+    const requestedQos = packet.qos || 0;
+    const requestedRetain = Boolean(packet.retain);
+    console.log(`[Publish] 来自 ${socket.clientId} -> 主题 [${topic}] qos=${requestedQos} mid=${messageId}: ${payload.toString()}`);
 
     const policy = this.access.get(socket.clientId);
-    const acl = this.acl.getAcl(socket.clientId) || [];
+    const acl = this.acl.get(socket.clientId) || [];
     let ok = false;
     if (policy) {
       const namespaceOk = topicInNamespace(topic, policy.namespace);
@@ -421,19 +442,33 @@ class ClientSessionInternal {
     }
 
     if (ok) {
+      if (requestedRetain) {
+        console.log(`[Publish] ${socket.clientId} retain 不支持 (retain not supported)，拒绝发布到: ${topic}`);
+        if (requestedQos === 1) {
+          this.sendPuback(socket, { messageId, reasonCode: MQTT_5_REASON_CODE_RETAIN_NOT_SUPPORTED });
+        } else if (requestedQos === 2) {
+          this.sendPubrec(socket, { messageId, reasonCode: MQTT_5_REASON_CODE_RETAIN_NOT_SUPPORTED });
+        }
+        // qos === 0：静默丢弃，不要回任何包
+        return;
+      }
+
+      if (requestedQos > SUPPORTED_QOS) {
+        console.log(`[Publish] ${socket.clientId} QoS ${requestedQos} 降级为 QoS ${SUPPORTED_QOS}: ${topic}`);
+      }
       console.log(`[Publish] ${socket.clientId} 发布到: ${topic}`);
       this.forwardMessage(topic, payload);
       brokerPubSub.publishMessage({
         topic,
         payload,
-        qos,
-        retain: packet.retain,
-        dup: packet.dup
+        qos: SUPPORTED_QOS,
+        retain: false,
+        dup: false
       });
 
-      if (qos === 1) {
+      if (requestedQos === 1) {
         this.sendPuback(socket, { messageId, reasonCode: MQTT_5_REASON_CODE_SUCCESS });
-      } else if (qos === 2) {
+      } else if (requestedQos === 2) {
         this.sendPubrec(socket, { messageId, reasonCode: MQTT_5_REASON_CODE_SUCCESS });
       }
       // qos === 0：什么都不回
@@ -442,9 +477,9 @@ class ClientSessionInternal {
 
     console.log(`[Publish] ${socket.clientId} 被拒绝发布到: ${topic}`);
 
-    if (qos === 1) {
+    if (requestedQos === 1) {
       this.sendPuback(socket, { messageId, reasonCode: MQTT_5_REASON_CODE_NOT_AUTHORIZED });
-    } else if (qos === 2) {
+    } else if (requestedQos === 2) {
       this.sendPubrec(socket, { messageId, reasonCode: MQTT_5_REASON_CODE_NOT_AUTHORIZED });
     }
     // qos === 0：静默丢弃，不要回任何包
@@ -464,6 +499,16 @@ class ClientSessionInternal {
     if (messageId == null) return;
     const pubRecObj = { cmd: 'pubrec', messageId, reasonCode };
     socket.write(mqttPacket.generate(pubRecObj, MQTT_5_OPTION));
+  }
+
+  handlePubrel(socket, packet) {
+    const messageId = packet.messageId;
+    const pubCompObj = {
+      cmd: 'pubcomp',
+      messageId,
+      reasonCode: MQTT_5_REASON_CODE_SUCCESS
+    };
+    socket.write(mqttPacket.generate(pubCompObj, MQTT_5_OPTION));
   }
   
   forwardMessage(topic, payload) {

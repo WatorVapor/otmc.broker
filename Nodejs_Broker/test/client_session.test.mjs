@@ -255,6 +255,26 @@ test('AUTH with invalid JSON is rejected', () => {
     assert.equal(onlyPacket(socket).reasonCode, REASON_NOT_AUTHORIZED);
 });
 
+test('CONNECT with a will is rejected because wills are not supported', () => {
+    const session = new ClientSession(createSocket());
+
+    const socket = connect(session, {
+        clientId: 'client-will',
+        will: {
+            topic: 'will/topic',
+            payload: Buffer.from('bye'),
+            qos: 0,
+            retain: false,
+        },
+    });
+
+    const connack = onlyPacket(socket);
+    assert.equal(connack.cmd, 'connack');
+    assert.notEqual(connack.reasonCode, REASON_SUCCESS);
+    assert.equal(socket.ended, true);
+    assert.equal(session.internal.collect.hasClient(socket.clientId), false);
+});
+
 test('AUTH with an invalid certificate chain is rejected', () => {
     certificateState.isValid = false;
     const socket = createSocket();
@@ -383,6 +403,8 @@ test('AUTH with a valid chain and signature returns CONNACK with the default ACL
     assert.equal(connack.cmd, 'connack');
     assert.equal(connack.reasonCode, REASON_SUCCESS);
     assert.equal(socket.ended, false);
+    assert.equal(connack.properties.maximumQoS, 0);
+    assert.equal(connack.properties.retainAvailable, false);
 
     const acl = JSON.parse(connack.properties.userProperties.acl);
     assert.deepEqual(acl, [
@@ -413,7 +435,7 @@ test('AUTH without a certificate ACL extension applies default sub {T}/# and pub
             { topic: 'other-space/#', qos: 1 },
         ],
     });
-    assert.deepEqual(onlyPacket(socket).granted, [1, REASON_NOT_AUTHORIZED]);
+    assert.deepEqual(onlyPacket(socket).granted, [0, REASON_NOT_AUTHORIZED]);
     socket.writes.length = 0;
 
     session.handlePacket(socket, {
@@ -569,7 +591,7 @@ test('AUTH enforces a certificate-embedded sub ACL on SUBSCRIBE', () => {
     });
 
     const suback = onlyPacket(socket);
-    assert.deepEqual(suback.granted, [1, REASON_NOT_AUTHORIZED, REASON_NOT_AUTHORIZED]);
+    assert.deepEqual(suback.granted, [0, REASON_NOT_AUTHORIZED, REASON_NOT_AUTHORIZED]);
     assert.deepEqual(session.internal.topics.getSubscriptions(`${T}/${I}/a`), ['client-1']);
     assert.deepEqual(session.internal.topics.getSubscriptions(`${T}/other`), []);
 });
@@ -755,10 +777,28 @@ test('SUBSCRIBE grants readable topics and rejects everything else', () => {
     const suback = onlyPacket(socket);
     assert.equal(suback.cmd, 'suback');
     assert.equal(suback.messageId, 7);
-    assert.deepEqual(suback.granted, [1, REASON_NOT_AUTHORIZED]);
+    assert.deepEqual(suback.granted, [0, REASON_NOT_AUTHORIZED]);
 
     assert.deepEqual(session.internal.topics.getSubscriptions(`${base}/a/b`), ['client-1']);
     assert.deepEqual(session.internal.topics.getSubscriptions('outside/topic'), []);
+});
+
+test('SUBSCRIBE downgrades requested QoS 1/2 to granted QoS 0', () => {
+    const base = topic();
+    const { session, socket } = authenticatedSession([
+        { topic: `${base}/#`, action: 'read' },
+    ]);
+
+    session.handlePacket(socket, {
+        cmd: 'subscribe',
+        messageId: 70,
+        subscriptions: [
+            { topic: `${base}/qos1`, qos: 1 },
+            { topic: `${base}/qos2`, qos: 2 },
+        ],
+    });
+
+    assert.deepEqual(onlyPacket(socket).granted, [0, 0]);
 });
 
 test('SUBSCRIBE treats an "all" ACL entry as readable and defaults qos to 0', () => {
@@ -919,6 +959,8 @@ test('an authorised QoS 1 PUBLISH is forwarded and acknowledged with reason 0', 
     });
 
     assert.equal(targetSocket.writes.length, 1);
+    assert.equal(parsePacket(targetSocket.writes[0]).qos, 0);
+    assert.equal(parsePacket(targetSocket.writes[0]).retain, false);
     const puback = onlyPacket(socket);
     assert.equal(puback.cmd, 'puback');
     assert.equal(puback.messageId, 11);
@@ -944,6 +986,58 @@ test('an authorised QoS 2 PUBLISH is forwarded and acknowledged with PUBREC reas
     assert.equal(pubrec.cmd, 'pubrec');
     assert.equal(pubrec.messageId, 12);
     assert.equal(pubrec.reasonCode, REASON_SUCCESS);
+});
+
+test('a QoS 2 PUBREL completes with PUBCOMP', () => {
+    const { session, socket } = authenticatedSession();
+
+    session.handlePacket(socket, { cmd: 'pubrel', messageId: 13 });
+
+    const pubcomp = onlyPacket(socket);
+    assert.equal(pubcomp.cmd, 'pubcomp');
+    assert.equal(pubcomp.messageId, 13);
+    assert.equal(pubcomp.reasonCode, REASON_SUCCESS);
+});
+
+test('retain PUBLISH is rejected as unsupported and not forwarded', () => {
+    const topicName = topic();
+    const targetSocket = subscribeTarget(topicName);
+    const { session, socket } = authenticatedSession([
+        { topic: `${topicName.split('/')[0]}/#`, action: 'all' },
+    ]);
+
+    session.handlePacket(socket, {
+        cmd: 'publish',
+        topic: topicName,
+        payload: Buffer.from('retained'),
+        qos: 1,
+        retain: true,
+        messageId: 71,
+    });
+
+    assert.equal(targetSocket.writes.length, 0);
+    const puback = onlyPacket(socket);
+    assert.equal(puback.cmd, 'puback');
+    assert.equal(puback.reasonCode, 0x9a);
+});
+
+test('QoS 0 retain PUBLISH is dropped because retain is unsupported', () => {
+    const topicName = topic();
+    const targetSocket = subscribeTarget(topicName);
+    const { session, socket } = authenticatedSession([
+        { topic: `${topicName.split('/')[0]}/#`, action: 'all' },
+    ]);
+
+    session.handlePacket(socket, {
+        cmd: 'publish',
+        topic: topicName,
+        payload: Buffer.from('retained'),
+        qos: 0,
+        retain: true,
+    });
+
+    assert.equal(targetSocket.writes.length, 0);
+    assert.equal(socket.writes.length, 0);
 });
 
 test('a PUBLISH without write permission is rejected per QoS', () => {
@@ -1080,7 +1174,7 @@ test('DISCONNECT ends the socket', () => {
 test('an unsupported packet type is logged and ignored', () => {
     const session = new ClientSession(createSocket());
 
-    session.handlePacket(session.socket, { cmd: 'pubrel' });
+    session.handlePacket(session.socket, { cmd: 'pubcomp' });
 
     assert.equal(session.socket.writes.length, 0);
     assert.ok(logs.some((args) => String(args[0]).includes('未处理的包类型')));
