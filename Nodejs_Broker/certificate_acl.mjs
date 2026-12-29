@@ -15,7 +15,9 @@
 //
 // `{T}` / `{I}` / `{L}` (and the legacy `{{top}}` / `{{intermediate}}` /
 // `{{leaf}}` placeholders used by the dashboard templates) are expanded from
-// the deepest three certificate public-key hashes.
+// an explicitly bound Top -> Intermediate -> Leaf identity. The broker builds
+// that binding from the verified certificate chain; callers must not infer it
+// from an arbitrary slice of hashes.
 
 export const MQTT_ACL_OID = '1.3.6.1.4.1.99999.1.1';
 
@@ -36,6 +38,69 @@ const PLACEHOLDERS = [
   ['{I}', 'I'],
   ['{L}', 'L'],
 ];
+
+// A Space ID is a single MQTT topic level. It must not contain separators,
+// wildcards, NUL, whitespace, or placeholder delimiters.
+const SPACE_ID_PATTERN = /^[^/+#\0{}\s]+$/;
+
+function assertSpaceId(value, role) {
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new Error(`invalid ${role} hash in T/I/L binding`);
+  }
+  if (!SPACE_ID_PATTERN.test(value)) {
+    throw new Error(`invalid ${role} hash in T/I/L binding: ${value}`);
+  }
+  return value;
+}
+
+/**
+ * Normalize an explicit Space identity binding.
+ *
+ * Accepted inputs:
+ *   - `{ T, I, L }` (or `{ top, intermediate, leaf }`) from a verified chain;
+ *   - a root-first hash array with at least one certificate above the Space
+ *     Top (so the last three entries are T/I/L).
+ *
+ * The returned object always has the explicit `T`, `I`, `L` fields.
+ */
+export function resolveSpaceIdentity(input) {
+  let T;
+  let I;
+  let L;
+  if (Array.isArray(input)) {
+    if (input.length < 4) {
+      throw new Error('certificate chain does not provide T/I/L role binding');
+    }
+    T = input[input.length - 3];
+    I = input[input.length - 2];
+    L = input[input.length - 1];
+  } else if (input && typeof input === 'object') {
+    if (input.verified === false) {
+      throw new Error('certificate chain T/I/L binding is not verified');
+    }
+    T = input.T ?? input.top ?? input.topHash;
+    I = input.I ?? input.intermediate ?? input.intermediateHash;
+    L = input.L ?? input.leaf ?? input.leafHash;
+    if (
+      input.namespace !== undefined &&
+      input.namespace !== null &&
+      input.namespace !== T
+    ) {
+      throw new Error('Space namespace does not match Top hash in T/I/L binding');
+    }
+  } else {
+    throw new Error('certificate chain does not provide T/I/L role binding');
+  }
+
+  T = assertSpaceId(T, 'Top');
+  I = assertSpaceId(I, 'Intermediate');
+  L = assertSpaceId(L, 'Leaf');
+
+  if (new Set([T, I, L]).size !== 3) {
+    throw new Error('T/I/L role hashes must be distinct');
+  }
+  return { T, I, L };
+}
 
 // ---------------------------------------------------------------------------
 // Minimal DER reader (certificates are small; only what we need for extensions)
@@ -251,27 +316,16 @@ function parseRuleArray(value, name, hashes, namespace) {
 }
 
 /**
- * Parse and validate the MQTT ACL JSON extension against the certificate-chain
- * hashes. `pubKeyHash` is root-first; the deepest three are T / I / L.
+ * Parse and validate the MQTT ACL JSON extension against an explicit verified
+ * T/I/L binding.
  *
  * Returns:
  *   { version: 1, type: 'ceiling', namespace: T, sub: string[], pub: string[]|null }
  * `sub` defaults to [`${T}/#`] when the extension does not declare it.
  * `pub` is null when the extension does not declare it (no extra narrowing).
  */
-export function resolveAclExtension(jsonText, pubKeyHash) {
-  if (!Array.isArray(pubKeyHash) || pubKeyHash.length < 3) {
-    throw new Error('certificate chain does not provide T/I/L hashes');
-  }
-  const last3 = pubKeyHash.slice(-3);
-  const hashes = {
-    T: last3[0],
-    I: last3[1],
-    L: last3[2],
-  };
-  if (!hashes.T || !hashes.I || !hashes.L) {
-    throw new Error('invalid T/I/L hashes');
-  }
+export function resolveAclExtension(jsonText, spaceIdentity) {
+  const hashes = resolveSpaceIdentity(spaceIdentity);
 
   let spec;
   try {
@@ -319,8 +373,34 @@ export function resolveAclExtension(jsonText, pubKeyHash) {
  * Resolve the default ACL used when the Space top-level certificate has no
  * embedded ACL extension.
  */
-export function resolveDefaultAclExtension(pubKeyHash) {
-  return resolveAclExtension(JSON.stringify(DEFAULT_ACL_EXTENSION), pubKeyHash);
+export function resolveDefaultAclExtension(spaceIdentity) {
+  return resolveAclExtension(JSON.stringify(DEFAULT_ACL_EXTENSION), spaceIdentity);
+}
+
+// ---------------------------------------------------------------------------
+// Space namespace boundary helpers
+// ---------------------------------------------------------------------------
+
+function hasValidNamespace(namespace) {
+  return typeof namespace === 'string' && SPACE_ID_PATTERN.test(namespace);
+}
+
+/** True when a concrete PUBLISH topic is inside the Space `{T}` boundary. */
+export function topicInNamespace(topic, namespace) {
+  if (!hasValidNamespace(namespace)) return false;
+  if (typeof topic !== 'string' || topic.length === 0) return false;
+  if (topic.includes('\0') || topic.includes('+') || topic.includes('#')) {
+    return false;
+  }
+  return topic === namespace || topic.startsWith(`${namespace}/`);
+}
+
+/** True when a SUBSCRIBE topic filter stays inside the Space `{T}` boundary. */
+export function filterInNamespace(filter, namespace) {
+  if (!hasValidNamespace(namespace)) return false;
+  if (typeof filter !== 'string' || filter.length === 0) return false;
+  if (filter.includes('\0')) return false;
+  return filter === namespace || filter.startsWith(`${namespace}/`);
 }
 
 // ---------------------------------------------------------------------------

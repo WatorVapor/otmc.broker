@@ -10,6 +10,7 @@ const {
     brokerPubSub,
     BROKER_SUBSCRIPTION_CHANNEL,
     BROKER_MESSAGE_CHANNEL,
+    deliverToLocalSubscribers,
 } = await import('../broker_pubsub.mjs');
 const { ClientCollector } = await import('../client_collect.mjs');
 const { ClientTopic } = await import('../client_topics.mjs');
@@ -111,6 +112,33 @@ test('wildcard remote subscriptions match MQTT topic filters', async () => {
     assert.deepEqual(brokerB.getRemoteBrokerIdsForTopic('devices/node1/other'), []);
     assert.deepEqual(brokerB.getRemoteBrokerIdsForTopic('alerts'), ['broker-a']);
     assert.deepEqual(brokerB.getRemoteBrokerIdsForTopic('alerts/high/disk'), ['broker-a']);
+});
+
+test('local delivery rejects a subscriber outside the topic Space namespace', () => {
+    const clientId = `${namespace()}-target`;
+    const socket = {
+        writes: [],
+        write(chunk) {
+            this.writes.push(Buffer.from(chunk));
+            return true;
+        },
+    };
+    const target = {
+        socket,
+        internal: {
+            access: new Map([[clientId, { namespace: 'space-a' }]]),
+        },
+    };
+    new ClientCollector().addClient(clientId, target);
+    new ClientTopic().addSubscription('space-b/private/x', clientId);
+
+    const delivered = deliverToLocalSubscribers(
+        'space-b/private/x',
+        Buffer.from('cross-space')
+    );
+
+    assert.equal(delivered, 0);
+    assert.equal(socket.writes.length, 0);
 });
 
 test('publishes cross broker messages to local subscribers exactly once', async () => {

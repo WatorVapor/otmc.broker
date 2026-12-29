@@ -9,8 +9,11 @@ const {
   DEFAULT_ACL_EXTENSION,
   extractAclJsonFromCertificate,
   extractAclJsonFromCertificates,
+  resolveSpaceIdentity,
   resolveAclExtension,
   resolveDefaultAclExtension,
+  topicInNamespace,
+  filterInNamespace,
   topicMatchesFilter,
   topicMatchesAny,
   filterCovers,
@@ -197,6 +200,47 @@ test('defaults sub to {T}/# when absent and pub to null when absent', () => {
   assert.deepEqual(empty.pub, []);
 });
 
+test('resolves ACL extensions from an explicit T/I/L role binding', () => {
+  const acl = resolveAclExtension(
+    JSON.stringify({
+      version: 1,
+      type: 'ceiling',
+      namespace: '{T}',
+      pub: ['{T}/{I}/{L}/#'],
+      sub: ['{T}/{I}/#'],
+    }),
+    { T, I, L, verified: true }
+  );
+  assert.equal(acl.namespace, T);
+  assert.deepEqual(acl.pub, [`${T}/${I}/${L}/#`]);
+  assert.deepEqual(acl.sub, [`${T}/${I}/#`]);
+});
+
+test('space identity binding requires explicit distinct T/I/L role hashes', () => {
+  assert.deepEqual(resolveSpaceIdentity({ T, I, L }), { T, I, L });
+  assert.deepEqual(
+    resolveSpaceIdentity({ top: T, intermediate: I, leaf: L }),
+    { T, I, L }
+  );
+
+  const badInputs = [
+    ['T', 'I', 'L'],
+    ['root', T, I],
+    'not-an-identity',
+    null,
+    { T, I },
+    { T, I, L, namespace: I },
+    { T, I, L, verified: false },
+    { T: `${T}/x`, I, L },
+    { T, I: 'I+#', L },
+    { T, I, L: 'L with space' },
+    { T: 'same', I: 'same', L },
+  ];
+  for (const input of badInputs) {
+    assert.throws(() => resolveSpaceIdentity(input), undefined, String(input));
+  }
+});
+
 test('rejects malformed, escaping, and unsupported ACL extensions', () => {
   const cases = [
     '{not-json',
@@ -204,8 +248,10 @@ test('rejects malformed, escaping, and unsupported ACL extensions', () => {
     JSON.stringify({ version: 2, type: 'ceiling', namespace: '{T}' }),
     JSON.stringify({ version: 1, type: 'allow', namespace: '{T}' }),
     JSON.stringify({ version: 1, type: 'ceiling', namespace: '{I}' }),
+    JSON.stringify({ version: 1, type: 'ceiling', namespace: '{T}/x' }),
     JSON.stringify({ version: 1, type: 'ceiling', namespace: 'other-space' }),
     JSON.stringify({ version: 1, type: 'ceiling', namespace: '{T}', sub: ['other/#'] }),
+    JSON.stringify({ version: 1, type: 'ceiling', namespace: '{T}', sub: [`${T}2/#`] }),
     JSON.stringify({ version: 1, type: 'ceiling', namespace: '{T}', pub: ['#'] }),
     JSON.stringify({ version: 1, type: 'ceiling', namespace: '{T}', sub: [`${T}/#/x`] }),
     JSON.stringify({ version: 1, type: 'ceiling', namespace: '{T}', sub: [`${T}/a+`] }),
@@ -220,6 +266,21 @@ test('rejects malformed, escaping, and unsupported ACL extensions', () => {
     () => resolveAclExtension(JSON.stringify({ version: 1, type: 'ceiling', namespace: '{T}' }), ['T', 'I']),
     /T\/I\/L/
   );
+});
+
+test('Space namespace boundary helpers reject prefix confusion and wildcards in PUBLISH topics', () => {
+  assert.equal(topicInNamespace(`${T}/a/b`, T), true);
+  assert.equal(topicInNamespace(T, T), true);
+  assert.equal(topicInNamespace(`${T}2/a`, T), false);
+  assert.equal(topicInNamespace(`other/${T}/a`, T), false);
+  assert.equal(topicInNamespace(`${T}/+`, T), false);
+  assert.equal(topicInNamespace(`${T}/#`, T), false);
+
+  assert.equal(filterInNamespace(`${T}/#`, T), true);
+  assert.equal(filterInNamespace(`${T}/${I}/+`, T), true);
+  assert.equal(filterInNamespace(`${T}2/#`, T), false);
+  assert.equal(filterInNamespace(`+/${T}`, T), false);
+  assert.equal(filterInNamespace(`${T}/#`, ''), false);
 });
 
 test('MQTT filter matching and containment handle wildcards correctly', () => {

@@ -102,3 +102,7 @@ opencode run  如果Space顶级证书里面有写入自定义字段，无法读�
 ```bash
 opencode run  给Nodejs_Broker/test加上Github Actions CI。
 ```
+
+```bash
+opencode run 当前实现 仅取最深 3 个哈希，未显式确认 Top/Intermediate/Leaf 对应关系与 Space 边界 要求 严格校验 T→I→L 绑定和 Space 命名空间边界
+```

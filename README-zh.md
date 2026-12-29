@@ -180,7 +180,7 @@ TLS 客户端证书在 `HAProxy_Gate` 终止，但它们不是唯一的认证步
 
 ### ACL
 
-Broker 根据 root-first 链上的 `pubKeyHash.slice(-3)` 构建运行时 ACL，因此只有最深的三张证书会参与。Topic 是累积的：
+Broker 会在已验证的 root-first 证书链中明确识别 Space Top、Intermediate、Leaf 三张证书：Top 之上必须存在受信任父证书，CA/终端实体 BasicConstraints 必须与角色匹配，并重新校验 Top 签发 Intermediate、Intermediate 签发 Leaf。T/I/L 由这三张证书各自的 Base58 SHA-256 SPKI 哈希派生，无法提供该 `T→I→L` 绑定的证书链会被拒绝。Topic 是累积的：
 
 ```text
 <h1>/#
@@ -198,7 +198,7 @@ Broker 根据 root-first 链上的 `pubKeyHash.slice(-3)` 构建运行时 ACL，
 
 Setup 页面还会把 MQTT ACL 规则模板作为证书扩展 OID `1.3.6.1.4.1.99999.1.1`（UTF8 JSON）写入 Space 1st-Level CA 证书。`Dashboard/SpaceService` 会检测 CSR 中的该 OID，从基础扩展文件中移除同一个 OID，并使用 `-copy_extensions copy` 签名，从而把 CSR 扩展复制到签发的证书中。
 
-Broker 在 `AUTH` 阶段从已校验的证书链中读取该扩展，校验 `version`、`type`、`namespace`、`pub`、`sub`，并按最深三张证书的公钥哈希展开 `{T}` / `{I}` / `{L}`（同时兼容旧的 `{{top}}` / `{{intermediate}}` / `{{leaf}}` 占位符）。当扩展无法读取、格式畸形或规则越出 `{T}` 命名空间时，回退使用上面的默认 ACL。Broker 使用 `sub` 规则强制校验 `SUBSCRIBE`（未声明 `sub` 时默认 `{T}/#`），并将 `pub` 规则与签名挑战决定的层级上限取交集来校验 `PUBLISH`，因此证书扩展只能收窄权限，不能放大权限。
+Broker 在 `AUTH` 阶段从 Space Top 证书读取该扩展，校验 `version`、`type`、`namespace`、`pub`、`sub`，并按明确的 T/I/L 绑定展开 `{T}` / `{I}` / `{L}`（同时兼容旧的 `{{top}}` / `{{intermediate}}` / `{{leaf}}` 占位符）。`namespace` 必须等于 T，每条规则都必须位于 `{T}` 命名空间内。当扩展无法读取、格式畸形或越出 `{T}` 命名空间时，回退使用上面的默认 ACL。Broker 使用 `sub` 规则强制校验 `SUBSCRIBE`（未声明 `sub` 时默认 `{T}/#`），将 `pub` 规则与签名挑战决定的层级上限取交集来校验 `PUBLISH`，并在发布、订阅与本地投递时强制校验 `{T}` 命名空间边界，禁止跨 Space 投递；因此证书扩展只能收窄权限，不能放大权限。
 
 ## 路由与服务发现
 

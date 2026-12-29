@@ -2,10 +2,16 @@ import crypto from 'node:crypto';
 import { config } from './config.mjs';
 import bs58 from 'bs58';
 import { ClientCollector } from './client_collect.mjs';
-import { extractAclJsonFromCertificates } from './certificate_acl.mjs';
+import { extractAclJsonFromCertificate } from './certificate_acl.mjs';
 
 
 const MAX_TIME_DIFF_MS = 60 * 1000; // 1 minute in milliseconds
+
+const publicKeyHashOfCert = (cert) => {
+  const pubKeyDer = cert.publicKey.export({ type: 'spki', format: 'der' });
+  const hash = crypto.createHash('sha256').update(pubKeyDer).digest('hex');
+  return bs58.encode(Buffer.from(hash, 'hex'));
+};
 
 class ClientCertificate {
   constructor(clientCert,clientId) {
@@ -23,6 +29,9 @@ class ClientCertificate {
   getAclExtensionJson() {
     return this.internal.getAclExtensionJson();
   }
+  getSpaceBinding() {
+    return this.internal.getSpaceBinding();
+  }
 }
 
 export { ClientCertificate };
@@ -36,13 +45,16 @@ class ClientCertificateInternal {
     this.fullChainMap = {}; // keyAddresses 
     this.trustedRootFingerprints = new Set(); // 允许配置多个 root
     this.collect = new ClientCollector();
+    this.chainValidated = false;
   }
 
   isValid() {
+    this.chainValidated = false;
     try {
       if (!this.collectCertFullChain()) return false;
       if (!this.loadCerts())           return false;
-      return this.verifyCertChain();
+      this.chainValidated = this.verifyCertChain();
+      return this.chainValidated;
     } catch (err) {
       console.error('ClientCertificateInternal:isValid:error:', err);
       return false;
@@ -234,9 +246,7 @@ class ClientCertificateInternal {
     }
     const allHashes = [];
     for (const cert of this.fullChain) {
-      const pubKeyDer = cert.publicKey.export({ type: 'spki', format: 'der' });
-      const hash = crypto.createHash('sha256').update(pubKeyDer).digest('hex');
-      const base58Hash = bs58.encode(Buffer.from(hash, 'hex'));
+      const base58Hash = publicKeyHashOfCert(cert);
       allHashes.push(base58Hash);
       this.fullChainMap[base58Hash] = cert; // 将公钥哈希映射到证书
     }
@@ -244,10 +254,108 @@ class ClientCertificateInternal {
     return allHashes;
   }
 
-  getAclExtensionJson() {
-    if (this.fullChain.length === 0) {
+  /**
+   * Explicitly identify the deepest three certificates as
+   * Top -> Intermediate -> Leaf and verify that binding:
+   *   - the chain has a trusted parent above Top;
+   *   - Top issued Intermediate and Intermediate issued Leaf;
+   *   - Top/Intermediate are CA certificates and Leaf is an end-entity cert;
+   *   - T/I/L are the Base58 SHA-256 SPKI hashes of those exact certificates.
+   *
+   * Returns null when the chain cannot provide a valid Space binding.
+   */
+  getSpaceBinding() {
+    if (!this.chainValidated) {
+      console.error('getSpaceBinding:certificate chain is not validated');
       return null;
     }
-    return extractAclJsonFromCertificates(this.fullChain);
+    if (this.fullChain.length < 4) {
+      console.error('getSpaceBinding:chain does not contain a parent above Top');
+      return null;
+    }
+    const n = this.fullChain.length;
+    const parent = this.fullChain[n - 4];
+    const top = this.fullChain[n - 3];
+    const intermediate = this.fullChain[n - 2];
+    const leaf = this.fullChain[n - 1];
+
+    const fail = (reason) => {
+      console.error('getSpaceBinding:', reason);
+      return null;
+    };
+
+    if (!parent || !top || !intermediate || !leaf) {
+      return fail('missing role certificate');
+    }
+    if (
+      top.fingerprint256 &&
+      this.trustedRootFingerprints.has(top.fingerprint256)
+    ) {
+      return fail('Top must not be the trusted Root CA');
+    }
+    if (!intermediate.checkIssued(top)) {
+      return fail('Top did not issue Intermediate');
+    }
+    if (!leaf.checkIssued(intermediate)) {
+      return fail('Intermediate did not issue Leaf');
+    }
+    if (!top.checkIssued(parent)) {
+      return fail('Top is not issued by the parent certificate in the chain');
+    }
+
+    // Real X509Certificate objects always expose `.ca`. Keep the check
+    // strict whenever the flag is present (test doubles may omit it).
+    if (typeof top.ca === 'boolean' && !top.ca) {
+      return fail('Top certificate is not a CA');
+    }
+    if (typeof intermediate.ca === 'boolean' && !intermediate.ca) {
+      return fail('Intermediate certificate is not a CA');
+    }
+    if (typeof leaf.ca === 'boolean' && leaf.ca) {
+      return fail('Leaf certificate must not be a CA');
+    }
+
+    const T = publicKeyHashOfCert(top);
+    const I = publicKeyHashOfCert(intermediate);
+    const L = publicKeyHashOfCert(leaf);
+    if (!T || !I || !L) {
+      return fail('could not compute T/I/L hashes');
+    }
+    if (new Set([T, I, L]).size !== 3) {
+      return fail('T/I/L hashes must be distinct');
+    }
+    this.fullChainMap[T] = top;
+    this.fullChainMap[I] = intermediate;
+    this.fullChainMap[L] = leaf;
+
+    return {
+      T,
+      I,
+      L,
+      namespace: T,
+      top: T,
+      intermediate: I,
+      leaf: L,
+      topHash: T,
+      intermediateHash: I,
+      leafHash: L,
+      verified: true,
+      roles: {
+        top: { hash: T, subject: top.subject },
+        intermediate: { hash: I, subject: intermediate.subject },
+        leaf: { hash: L, subject: leaf.subject },
+      },
+    };
+  }
+
+  getAclExtensionJson() {
+    if (!this.chainValidated || this.fullChain.length < 4) {
+      return null;
+    }
+    if (!this.getSpaceBinding()) {
+      return null;
+    }
+    const top = this.fullChain[this.fullChain.length - 3];
+    return extractAclJsonFromCertificate(top);
   }
 }

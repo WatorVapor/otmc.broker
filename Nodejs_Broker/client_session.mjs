@@ -8,6 +8,9 @@ import { brokerPubSub } from './broker_pubsub.mjs';
 import {
   resolveAclExtension,
   resolveDefaultAclExtension,
+  resolveSpaceIdentity,
+  topicInNamespace,
+  filterInNamespace,
   subscriptionAllowed,
   topicMatchesAny,
   intersectFilterLists
@@ -191,6 +194,33 @@ class ClientSessionInternal {
     const pubKeyHash = cltCert.getPublicKeyHash();
     console.log('ClientSessionInternal:handleAuth:pubKeyHash=<', pubKeyHash, '>');
 
+    let spaceBinding = null;
+    try {
+      if (typeof cltCert.getSpaceBinding === 'function') {
+        const binding = cltCert.getSpaceBinding();
+        if (!binding) {
+          throw new Error('certificate chain does not provide a valid T/I/L role binding');
+        }
+        spaceBinding = resolveSpaceIdentity(binding);
+      } else {
+        spaceBinding = resolveSpaceIdentity(pubKeyHash);
+      }
+      if (!Array.isArray(pubKeyHash) || pubKeyHash.length < 4) {
+        throw new Error('certificate chain does not provide T/I/L role hashes');
+      }
+      const deepest3 = pubKeyHash.slice(-3);
+      if (
+        deepest3[0] !== spaceBinding.T ||
+        deepest3[1] !== spaceBinding.I ||
+        deepest3[2] !== spaceBinding.L
+      ) {
+        throw new Error('certificate hashes do not match the verified T/I/L binding');
+      }
+    } catch (error) {
+      console.error('ClientSessionInternal:handleAuth:invalid certificate chain binding:', error);
+      this.sendConnack(socket, MQTT_5_REASON_CODE_NOT_AUTHORIZED);
+      return;
+    }
 
     if (!Array.isArray(authDataJson.challenges) || authDataJson.challenges.length === 0) {
       console.log('ClientSessionInternal:handleAuth:missing challenges');
@@ -213,11 +243,11 @@ class ClientSessionInternal {
           ? cltCert.getAclExtensionJson()
           : null;
         embeddedAcl = (aclExtensionJson !== null && aclExtensionJson !== undefined)
-          ? resolveAclExtension(aclExtensionJson, pubKeyHash)
-          : resolveDefaultAclExtension(pubKeyHash);
+          ? resolveAclExtension(aclExtensionJson, spaceBinding)
+          : resolveDefaultAclExtension(spaceBinding);
       } catch (error) {
         console.error('ClientSessionInternal:handleAuth:unreadable certificate ACL extension, using default ACL:', error);
-        embeddedAcl = resolveDefaultAclExtension(pubKeyHash);
+        embeddedAcl = resolveDefaultAclExtension(spaceBinding);
       }
     } catch (error) {
       console.error('ClientSessionInternal:handleAuth:failed to resolve default ACL:', error);
@@ -225,8 +255,15 @@ class ClientSessionInternal {
       return;
     }
 
-    const baseAcl = getAclConfig(pubKeyHash, challengeHash);
-    const effective = buildEffectiveAclConfig(baseAcl, embeddedAcl);
+    const baseAcl = getAclConfig(spaceBinding, challengeHash);
+    let effective;
+    try {
+      effective = buildEffectiveAclConfig(baseAcl, embeddedAcl, spaceBinding);
+    } catch (error) {
+      console.error('ClientSessionInternal:handleAuth:failed to build ACL:', error);
+      this.sendConnack(socket, MQTT_5_REASON_CODE_NOT_AUTHORIZED);
+      return;
+    }
     const aclConfig = effective.aclConfig;
     const policy = effective.policy;
 
@@ -270,7 +307,7 @@ class ClientSessionInternal {
       console.log('ClientSessionInternal:handleSubscribe:sub=<', sub, '>');
       let allowed;
       if (policy) {
-        allowed = policy.sub;
+        allowed = filterInNamespace(sub.topic, policy.namespace) ? policy.sub : [];
       } else {
         allowed = [];
         acl.forEach((aclEntry) => {
@@ -283,7 +320,8 @@ class ClientSessionInternal {
       console.log('ClientSessionInternal:handleSubscribe:allowed=<', allowed, '>');
 
       let grantedQos = null;
-      if (subscriptionAllowed(sub.topic, allowed)) {
+      const withinSpace = !policy || filterInNamespace(sub.topic, policy.namespace);
+      if (withinSpace && subscriptionAllowed(sub.topic, allowed)) {
         grantedQos = sub.qos || 0;
         console.log(`[Subscribe] ${socket.clientId} 订阅了: ${sub.topic}`);
         this.topics.addSubscription(sub.topic,socket.clientId);
@@ -351,10 +389,11 @@ class ClientSessionInternal {
     const acl = this.acl.getAcl(socket.clientId) || [];
     let ok = false;
     if (policy) {
-      const layerOk = topicMatchesAny(topic, policy.layerPub);
-      const certOk = policy.certPub === null || topicMatchesAny(topic, policy.certPub);
-      ok = layerOk && certOk;
-      console.log('ClientSessionInternal:handlePublish:policy=<', policy, '> layerOk=<', layerOk, '> certOk=<', certOk, '>');
+      const namespaceOk = topicInNamespace(topic, policy.namespace);
+      const layerOk = namespaceOk && topicMatchesAny(topic, policy.layerPub);
+      const certOk = namespaceOk && (policy.certPub === null || topicMatchesAny(topic, policy.certPub));
+      ok = namespaceOk && layerOk && certOk;
+      console.log('ClientSessionInternal:handlePublish:policy=<', policy, '> namespaceOk=<', namespaceOk, '> layerOk=<', layerOk, '> certOk=<', certOk, '>');
     } else {
       const allowed = [];
       acl.forEach((aclEntry) => {
@@ -427,6 +466,11 @@ class ClientSessionInternal {
         console.log(`[Error] 无法找到客户端 ${targetClientId} 的连接`);
         continue;
       }
+      const targetPolicy = targetClient.internal?.access?.get?.(targetClientId);
+      if (targetPolicy && !topicInNamespace(topic, targetPolicy.namespace)) {
+        console.log(`[Forward] 拒绝跨 Space 投递: ${topic} -> ${targetClientId}`);
+        continue;
+      }
       const forwardMsg = {
         cmd: 'publish',
         topic,
@@ -453,22 +497,22 @@ class ClientSessionInternal {
 }
 
 
-const getAclConfig = (pubKeyHash,challengeHash) => {
-  console.log('ClientSessionInternal:getAclConfig:pubKeyHash=<', pubKeyHash, '>, challengeHash=<', challengeHash, '>');
-  if (!pubKeyHash || !challengeHash) {
-    console.log('ClientSessionInternal:getAclConfig:pubKeyHash or challengeHash is missing');
+const getAclConfig = (spaceBinding, challengeHash) => {
+  console.log('ClientSessionInternal:getAclConfig:spaceBinding=<', spaceBinding, '>, challengeHash=<', challengeHash, '>');
+  if (!spaceBinding || !spaceBinding.T || !spaceBinding.I || !spaceBinding.L || !challengeHash) {
+    console.log('ClientSessionInternal:getAclConfig:spaceBinding or challengeHash is missing');
     return [];
   }
-  const last3PublicKeyHash = pubKeyHash.slice(-3);
-  console.log('ClientSessionInternal:getAclConfig:last3PublicKeyHash=<', last3PublicKeyHash, '>');
+  const roles = [
+    { hash: spaceBinding.T, path: spaceBinding.T },
+    { hash: spaceBinding.I, path: `${spaceBinding.T}/${spaceBinding.I}` },
+    { hash: spaceBinding.L, path: `${spaceBinding.T}/${spaceBinding.I}/${spaceBinding.L}` },
+  ];
 
   const aclConfig = []
-  const separator = '/';
-  let current = '';
-  for(const hash of last3PublicKeyHash) {
-    current = current ? `${current}${separator}${hash}` : hash;
+  for(const { hash, path } of roles) {
     const aclEntry = {
-      topic: `${current}/#`,
+      topic: `${path}/#`,
       action: 'read'
     };
     if(challengeHash.has(hash)) {
@@ -481,7 +525,10 @@ const getAclConfig = (pubKeyHash,challengeHash) => {
   return aclConfig;
 };
 
-const buildEffectiveAclConfig = (baseAcl, embeddedAcl) => {
+const buildEffectiveAclConfig = (baseAcl, embeddedAcl, spaceBinding) => {
+  if (!spaceBinding || embeddedAcl.namespace !== spaceBinding.T) {
+    throw new Error('ACL namespace does not match the verified Space Top hash');
+  }
   const layerPub = baseAcl
     .filter((entry) => entry.action === 'all' || entry.action === 'write')
     .map((entry) => entry.topic);
@@ -491,6 +538,10 @@ const buildEffectiveAclConfig = (baseAcl, embeddedAcl) => {
     : intersectFilterLists(layerPub, certPub);
 
   const policy = {
+    namespace: embeddedAcl.namespace,
+    T: spaceBinding.T,
+    I: spaceBinding.I,
+    L: spaceBinding.L,
     sub: embeddedAcl.sub,
     layerPub,
     certPub,

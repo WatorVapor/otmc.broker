@@ -53,7 +53,7 @@ after(() => mock.restoreAll());
 const pem = (name) =>
     `-----BEGIN CERTIFICATE-----\n${name}\n-----END CERTIFICATE-----`;
 
-function makeCert(name, { issuer = name, signedBy = null, validFrom, validTo } = {}) {
+function makeCert(name, { issuer = name, signedBy = null, validFrom, validTo, ca } = {}) {
     const keyPair = realCrypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
     const spec = {
         name,
@@ -64,6 +64,7 @@ function makeCert(name, { issuer = name, signedBy = null, validFrom, validTo } =
         validToDate: validTo ?? new Date(Date.now() + 60 * 60 * 1000),
         publicKey: keyPair.publicKey,
         privateKey: keyPair.privateKey,
+        ca,
         signedBy,
         checkIssued(parent) {
             return this.signedBy === parent.name;
@@ -78,6 +79,31 @@ function buildChain() {
     const intermediate = makeCert('intermediate', { issuer: 'root', signedBy: 'root' });
     const leaf = makeCert('leaf', { issuer: 'intermediate', signedBy: 'intermediate' });
     return { root, intermediate, leaf };
+}
+
+function buildSpaceChain({
+    topCa = true,
+    intermediateCa = true,
+    leafCa = false,
+} = {}) {
+    const root = makeCert('root', { ca: true });
+    const broker = makeCert('broker', { issuer: 'root', signedBy: 'root', ca: true });
+    const top = makeCert('top', { issuer: 'broker', signedBy: 'broker', ca: topCa });
+    const intermediate = makeCert('intermediate', {
+        issuer: 'top',
+        signedBy: 'top',
+        ca: intermediateCa,
+    });
+    const leaf = makeCert('leaf', {
+        issuer: 'intermediate',
+        signedBy: 'intermediate',
+        ca: leafCa,
+    });
+    configure({
+        caRoot: pem('root'),
+        caTrusted: [pem('broker'), pem('top'), pem('intermediate')].join('\n'),
+    });
+    return { root, broker, top, intermediate, leaf };
 }
 
 function configure({ caRoot = pem('root'), caTrusted = pem('intermediate') } = {}) {
@@ -140,6 +166,59 @@ test('getPublicKeyHash returns root-first Base58 SPKI hashes and fills fullChain
     assert.equal(certificate.internal.fullChainMap[hashes[0]], certificate.internal.fullChain[0]);
     assert.equal(certificate.internal.fullChainMap[hashes[1]], certificate.internal.fullChain[1]);
     assert.equal(certificate.internal.fullChainMap[hashes[2]], certificate.internal.fullChain[2]);
+});
+
+test('getSpaceBinding explicitly identifies Top/Intermediate/Leaf and derives T/I/L from those certs', () => {
+    const { top, intermediate, leaf } = buildSpaceChain();
+    const certificate = new ClientCertificate(pem('leaf'), 'client-1');
+    assert.equal(certificate.isValid(), true);
+
+    const binding = certificate.getSpaceBinding();
+    assert.deepEqual(
+        { T: binding.T, I: binding.I, L: binding.L },
+        { T: hashOf(top), I: hashOf(intermediate), L: hashOf(leaf) }
+    );
+    assert.equal(binding.verified, true);
+    assert.equal(binding.namespace, binding.T);
+});
+
+test('getSpaceBinding rejects a chain where Top is not above Intermediate/Leaf', () => {
+    buildChain();
+    configure();
+    const certificate = new ClientCertificate(pem('leaf'), 'client-1');
+    assert.equal(certificate.isValid(), true);
+    assert.equal(certificate.getSpaceBinding(), null);
+});
+
+test('getSpaceBinding rejects non-CA Top/Intermediate and CA Leaf certificates', () => {
+    for (const options of [
+        { topCa: false },
+        { intermediateCa: false },
+        { leafCa: true },
+    ]) {
+        buildSpaceChain(options);
+        const certificate = new ClientCertificate(pem('leaf'), 'client-1');
+        assert.equal(certificate.isValid(), true, JSON.stringify(options));
+        assert.equal(certificate.getSpaceBinding(), null, JSON.stringify(options));
+    }
+});
+
+test('getSpaceBinding rechecks the Top -> Intermediate -> Leaf issuance links', () => {
+    buildSpaceChain();
+    const certificate = new ClientCertificate(pem('leaf'), 'client-1');
+    assert.equal(certificate.isValid(), true);
+
+    const intermediateCert = certificate.internal.fullChain[3];
+    intermediateCert.checkIssued = () => false;
+
+    assert.equal(certificate.getSpaceBinding(), null);
+});
+
+test('getSpaceBinding returns null before the certificate chain is validated', () => {
+    buildSpaceChain();
+    const certificate = new ClientCertificate(pem('leaf'), 'client-1');
+
+    assert.equal(certificate.getSpaceBinding(), null);
 });
 
 test('duplicate PEMs are deduplicated by fingerprint', () => {

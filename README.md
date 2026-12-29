@@ -237,9 +237,13 @@ certificate directories mounted.
 
 ### ACLs
 
-The broker builds the runtime ACL from `pubKeyHash.slice(-3)` over the
-root-first chain, so only the three deepest certificates contribute. Topics are
-cumulative:
+The broker explicitly identifies the Space Top, Intermediate, and Leaf
+certificates in the verified root-first chain. The chain must have a parent
+above Top, the CA/end-entity BasicConstraints must match the roles, and the
+broker rechecks that Top issued Intermediate and Intermediate issued Leaf.
+T/I/L are derived from the Base58 SHA-256 SPKI hashes of those exact
+certificates; a chain that cannot provide this `T→I→L` binding is rejected.
+Topics are cumulative:
 
 ```text
 <h1>/#
@@ -264,15 +268,17 @@ OID `1.3.6.1.4.1.99999.1.1` (UTF8 JSON) in the Space 1st-Level CA certificate.
 base extension file, and signs with `-copy_extensions copy` so the CSR
 extension is copied into the issued certificate.
 
-On `AUTH`, `Nodejs_Broker` reads this extension from the verified certificate
-chain, validates `version`, `type`, `namespace`, `pub`, and `sub`, and expands
-`{T}` / `{I}` / `{L}` (legacy `{{top}}` / `{{intermediate}}` / `{{leaf}}`
-placeholders are also accepted) from the deepest three public-key hashes.
-When no extension is present, or an embedded extension is unreadable,
-malformed, or escapes the `{T}` namespace, the default ACL above is used. The broker uses the
-`sub` rules for `SUBSCRIBE` (defaulting to `{T}/#` when `sub` is absent) and
-intersects the `pub` rules with the signature-challenge layer ceiling for
-`PUBLISH`, so the certificate extension can only narrow permissions.
+On `AUTH`, `Nodejs_Broker` reads this extension from the Space Top certificate,
+validates `version`, `type`, `namespace`, `pub`, and `sub`, and expands `{T}` /
+`{I}` / `{L}` (legacy `{{top}}` / `{{intermediate}}` / `{{leaf}}` placeholders
+are also accepted) from the explicit T/I/L binding. `namespace` must equal T and
+every rule must remain inside the `{T}` namespace. When no extension is present,
+or an embedded extension is unreadable, malformed, or escapes `{T}`, the default
+ACL above is used. The broker uses the `sub` rules for `SUBSCRIBE` (defaulting
+to `{T}/#` when `sub` is absent), intersects the `pub` rules with the
+signature-challenge layer ceiling for `PUBLISH`, and enforces the `{T}`
+namespace boundary on publish, subscribe, and local delivery so messages cannot
+cross Spaces. The certificate extension can therefore only narrow permissions.
 
 ## Routing and service discovery
 

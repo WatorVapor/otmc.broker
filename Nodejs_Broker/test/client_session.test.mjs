@@ -20,6 +20,7 @@ const certificateState = {
     challenges: null,
     aclExtensionJson: null,
     aclExtensionError: null,
+    spaceBinding: undefined,
 };
 
 class FakeClientCertificate {
@@ -45,6 +46,20 @@ class FakeClientCertificate {
             throw certificateState.aclExtensionError;
         }
         return certificateState.aclExtensionJson;
+    }
+
+    getSpaceBinding() {
+        if (certificateState.spaceBinding !== undefined) {
+            return certificateState.spaceBinding;
+        }
+        const hashes = certificateState.pubKeyHash;
+        if (!Array.isArray(hashes) || hashes.length < 4) return null;
+        return {
+            T: hashes[hashes.length - 3],
+            I: hashes[hashes.length - 2],
+            L: hashes[hashes.length - 1],
+            verified: true,
+        };
     }
 }
 
@@ -143,6 +158,7 @@ beforeEach(() => {
     certificateState.challenges = null;
     certificateState.aclExtensionJson = null;
     certificateState.aclExtensionError = null;
+    certificateState.spaceBinding = undefined;
     logs.length = 0;
     errorLogs.length = 0;
 });
@@ -239,6 +255,49 @@ test('AUTH with an invalid certificate chain is rejected', () => {
 
     assert.equal(onlyPacket(socket).reasonCode, REASON_NOT_AUTHORIZED);
     assert.equal(certificateState.certArgs.clientId, 'client-1');
+});
+
+test('AUTH rejects a certificate chain without a valid T->I->L role binding', () => {
+    certificateState.spaceBinding = null;
+    const socket = createSocket();
+    socket.clientId = 'client-1';
+    const session = new ClientSession(socket);
+
+    session.handlePacket(socket, {
+        cmd: 'auth',
+        properties: {
+            authenticationMethod: 'certchain',
+            authenticationData: JSON.stringify(authData()),
+        },
+    });
+
+    assert.equal(onlyPacket(socket).reasonCode, REASON_NOT_AUTHORIZED);
+    assert.equal(socket.ended, true);
+    assert.equal(certificateState.challenges, null);
+});
+
+test('AUTH rejects a T/I/L binding that does not match the chain hashes', () => {
+    certificateState.spaceBinding = {
+        T: 'hash-3',
+        I: 'hash-2',
+        L: 'hash-4',
+        verified: true,
+    };
+    const socket = createSocket();
+    socket.clientId = 'client-1';
+    const session = new ClientSession(socket);
+
+    session.handlePacket(socket, {
+        cmd: 'auth',
+        properties: {
+            authenticationMethod: 'certchain',
+            authenticationData: JSON.stringify(authData()),
+        },
+    });
+
+    assert.equal(onlyPacket(socket).reasonCode, REASON_NOT_AUTHORIZED);
+    assert.equal(socket.ended, true);
+    assert.equal(certificateState.challenges, null);
 });
 
 test('AUTH with an empty verified-challenge set is rejected', () => {
@@ -873,6 +932,36 @@ test('forwarding skips subscriptions whose client has disappeared', () => {
 
     assert.equal(socket.writes.length, 0);
     assert.ok(logs.some((args) => String(args[0]).includes('无法找到客户端')));
+});
+
+test('forwarding refuses to deliver a message across Space boundaries to another Space', () => {
+    const targetSocket = createSocket();
+    const target = new ClientSession(targetSocket);
+    const targetId = 'target-other-space';
+    targetSocket.clientId = targetId;
+    target.internal.collect.addClient(targetId, target);
+    target.internal.access.set(targetId, {
+        namespace: 'space-a',
+        sub: ['space-a/#'],
+        layerPub: [],
+        certPub: [],
+        pub: [],
+    });
+    const crossTopic = 'space-b/private/x';
+    target.internal.topics.addSubscription(crossTopic, targetId);
+
+    const { session, socket } = authenticatedSession([
+        { topic: 'space-b/#', action: 'all' },
+    ]);
+    session.handlePacket(socket, {
+        cmd: 'publish',
+        topic: crossTopic,
+        payload: Buffer.from('cross-space'),
+        qos: 0,
+    });
+
+    assert.equal(targetSocket.writes.length, 0);
+    assert.ok(logs.some((args) => String(args[0]).includes('拒绝跨 Space 投递')));
 });
 
 test('forwarding delivers the message to every subscriber', () => {
