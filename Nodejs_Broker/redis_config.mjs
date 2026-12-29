@@ -1,6 +1,6 @@
 import { createCluster } from 'redis';
 import { config } from './config.mjs';
-import { ClientCollector } from './client_collect.mjs';
+import { defaultBrokerState } from './broker_state.mjs';
 import {
   brokerPubSub,
   BROKER_SUBSCRIPTION_CHANNEL,
@@ -27,7 +27,7 @@ class RedisConfig {
   constructor() {
     this.valkeyConfig = config.valkey;
     this.redisConfig = config.redis;
-    this.collect = new ClientCollector();
+    this.collect = defaultBrokerState.collect;
     this.clientCounter = this.collect.getClientCount();
     const { publicKeySha256Base58, publicKey } = sha256PublicKey();
     this.nodeId = publicKeySha256Base58;

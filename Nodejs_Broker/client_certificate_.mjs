@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { config } from './config.mjs';
 import bs58 from 'bs58';
-import { ClientCollector } from './client_collect.mjs';
+import { defaultBrokerState } from './broker_state.mjs';
 import { extractAclJsonFromCertificate } from './certificate_acl.mjs';
 
 
@@ -14,8 +14,8 @@ const publicKeyHashOfCert = (cert) => {
 };
 
 class ClientCertificate {
-  constructor(clientCert,clientId) {
-    this.internal = new ClientCertificateInternal(clientCert,clientId);
+  constructor(clientCert, clientId, collector) {
+    this.internal = new ClientCertificateInternal(clientCert, clientId, collector);
   }
   isValid() {
     return this.internal.isValid();
@@ -37,14 +37,14 @@ class ClientCertificate {
 export { ClientCertificate };
 
 class ClientCertificateInternal {
-  constructor(clientCert, clientId) {
+  constructor(clientCert, clientId, collector) {
     this.clientCert = clientCert;
     this.clientId = clientId;
     this.fullChainPem = [];
     this.fullChain = [];
     this.fullChainMap = {}; // keyAddresses 
     this.trustedRootFingerprints = new Set(); // 允许配置多个 root
-    this.collect = new ClientCollector();
+    this.collect = collector || defaultBrokerState.collect;
     this.chainValidated = false;
   }
 

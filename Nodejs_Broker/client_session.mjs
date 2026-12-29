@@ -1,9 +1,7 @@
 import mqttPacket from 'mqtt-packet';
 import crypto from 'node:crypto';
 import { ClientCertificate } from './client_certificate_.mjs';
-import { ClientCollector } from './client_collect.mjs';
-import { ClientAcl } from './client_acl.mjs';
-import { ClientTopic } from './client_topics.mjs';
+import { defaultBrokerState } from './broker_state.mjs';
 import { brokerPubSub } from './broker_pubsub.mjs';
 import {
   resolveAclExtension,
@@ -29,10 +27,10 @@ const CLIENT_ID_BYTE_LENGTH = 8;
 
 
 class ClientSession {
-  constructor(socket) {
+  constructor(socket, state = defaultBrokerState) {
     this.socket = socket;
-    this.internal = new ClientSessionInternal();
-    this.parser = mqttPacket.parser();
+    this.internal = new ClientSessionInternal(state);
+    this.parser = mqttPacket.parser(MQTT_5_OPTION);
 
     this.parser.on('packet', (packet) => {
       this.handlePacket(socket, packet);
@@ -95,10 +93,10 @@ class ClientSession {
 export { ClientSession };
 
 class ClientSessionInternal {
-  constructor() {
-    this.collect = new ClientCollector();
-    this.topics = new ClientTopic();
-    this.acl = new ClientAcl();
+  constructor(state = defaultBrokerState) {
+    this.collect = state.collect;
+    this.topics = state.topics;
+    this.acl = state.acl;
     this.access = new Map();
   }
 
@@ -180,7 +178,7 @@ class ClientSessionInternal {
 
     console.log('ClientSessionInternal:handleAuth:clientCert=<', clientCert, '>');
 
-    const cltCert = new ClientCertificate(clientCert,socket.clientId);
+    const cltCert = new ClientCertificate(clientCert, socket.clientId, this.collect);
 
     const isValid = cltCert.isValid();
     console.log('ClientSessionInternal:handleAuth:isValid=<', isValid, '>');

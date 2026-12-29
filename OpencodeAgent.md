@@ -106,3 +106,7 @@ opencode run  给Nodejs_Broker/test加上Github Actions CI。
 ```bash
 opencode run 当前实现 仅取最深 3 个哈希，未显式确认 Top/Intermediate/Leaf 对应关系与 Space 边界 要求 严格校验 T→I→L 绑定和 Space 命名空间边界
 ```
+
+```bash
+opencode run ClientTopic 精确订阅存在时通配订阅丢失；重叠订阅重复投递；模块级全局 Map；解析器未设置 protocolVersion: 5 修改这个问题。
+```

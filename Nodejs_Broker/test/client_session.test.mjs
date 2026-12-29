@@ -72,6 +72,7 @@ const { ClientSession } = await import('../client_session.mjs');
 const { ClientCollector } = await import('../client_collect.mjs');
 const { ClientAcl } = await import('../client_acl.mjs');
 const { ClientTopic } = await import('../client_topics.mjs');
+const { defaultBrokerState } = await import('../broker_state.mjs');
 
 after(() => mock.restoreAll());
 
@@ -149,8 +150,7 @@ function authData(overrides = {}) {
 }
 
 beforeEach(() => {
-    new ClientCollector().clear();
-    new ClientAcl().clear();
+    defaultBrokerState.clear();
     certificateState.certArgs = null;
     certificateState.isValid = true;
     certificateState.pubKeyHash = ['hash-1', 'hash-2', 'hash-3', 'hash-4'];
@@ -176,9 +176,9 @@ test('CONNECT registers the client, stores a challenge and replies with AUTH 0x1
     });
 
     assert.match(socket.clientId, /^client-1_broker_/);
-    assert.equal(new ClientCollector().getClient(socket.clientId), session);
+    assert.equal(session.internal.collect.getClient(socket.clientId), session);
 
-    const challenge = new ClientCollector().getChallenge(socket.clientId);
+    const challenge = session.internal.collect.getChallenge(socket.clientId);
     assert.equal(typeof challenge, 'string');
 
     const auth = onlyPacket(socket);
@@ -194,7 +194,7 @@ test('CONNECT without a client id generates one', () => {
     const socket = connect(session, {});
 
     assert.match(socket.clientId, /^client_.+_broker_/);
-    assert.equal(new ClientCollector().hasClient(socket.clientId), true);
+    assert.equal(session.internal.collect.hasClient(socket.clientId), true);
 });
 
 test('AUTH with an unsupported authentication method is rejected', () => {
@@ -800,8 +800,8 @@ test('UNSUBSCRIBE only removes the requesting client and handles multiple topics
 
 function subscribeTarget(topicName, clientId = 'target-1') {
     const socket = createSocket();
-    new ClientCollector().addClient(clientId, { socket });
-    new ClientTopic().addSubscription(topicName, clientId);
+    defaultBrokerState.collect.addClient(clientId, { socket });
+    defaultBrokerState.topics.addSubscription(topicName, clientId);
     return socket;
 }
 
@@ -916,7 +916,7 @@ test('a rejected QoS 0 PUBLISH is dropped silently', () => {
 
 test('forwarding skips subscriptions whose client has disappeared', () => {
     const topicName = topic();
-    new ClientTopic().addSubscription(topicName, 'ghost-client');
+    defaultBrokerState.topics.addSubscription(topicName, 'ghost-client');
     const { session, socket } = authenticatedSession([
         { topic: `${topicName.split('/')[0]}/#`, action: 'all' },
     ]);
@@ -1024,7 +1024,7 @@ test('delete removes the client, challenge, ACL and topic subscriptions', () => 
     const { session, socket } = authenticatedSession([
         { topic: `${topicName.split('/')[0]}/#`, action: 'all' },
     ]);
-    const collector = new ClientCollector();
+    const collector = session.internal.collect;
     collector.addClient(socket.clientId, session);
     collector.addChallenge(socket.clientId, 'challenge-1');
     session.internal.topics.addSubscription(topicName, socket.clientId);
@@ -1068,13 +1068,22 @@ test('parse feeds a generated CONNECT packet into handleConnect', () => {
     assert.equal(onlyPacket(session.socket).cmd, 'auth');
 });
 
-test('parse swallows parser errors and logs them', () => {
+test('the session parser speaks MQTT 5 and accepts AUTH packets', () => {
     const session = new ClientSession(createSocket());
     const errorsBefore = errorLogs.length;
+    const authPacket = mqttPacket.generate(
+        {
+            cmd: 'auth',
+            reasonCode: REASON_CONTINUE_AUTH,
+            properties: {
+                authenticationMethod: 'certchain',
+                authenticationData: 'not-json',
+            },
+        },
+        { protocolVersion: 5 }
+    );
 
-    // AUTH is only parsable with protocolVersion 5; the session parser is
-    // created without options, so this exercises the error path.
-    assert.doesNotThrow(() => session.parse(Buffer.from([0xf0, 0x00])));
-
-    assert.ok(errorLogs.length > errorsBefore);
+    // AUTH packets are only parsable with protocolVersion 5.
+    assert.doesNotThrow(() => session.parse(authPacket));
+    assert.equal(errorLogs.length, errorsBefore);
 });

@@ -43,6 +43,7 @@ mock.method(console, 'error', (...args) => errorLogs.push(args));
 
 const { ClientCertificate } = await import('../client_certificate_.mjs');
 const { ClientCollector } = await import('../client_collect.mjs');
+const { defaultBrokerState } = await import('../broker_state.mjs');
 
 after(() => mock.restoreAll());
 
@@ -129,7 +130,7 @@ function hasError(fragment) {
 }
 
 beforeEach(() => {
-    new ClientCollector().clear();
+    defaultBrokerState.collect.clear();
     certSpecs.clear();
     errorLogs.length = 0;
     configState.config.mqtt.client.caRoot = Buffer.alloc(0);
@@ -357,7 +358,7 @@ function verifiedCertificate(challenge = 'challenge-1') {
     const certificate = new ClientCertificate(pem('leaf'), 'client-1');
     assert.equal(certificate.isValid(), true);
     const hashes = certificate.getPublicKeyHash();
-    new ClientCollector().addChallenge('client-1', challenge);
+    defaultBrokerState.collect.addChallenge('client-1', challenge);
     return { certificate, chain, hashes, challenge };
 }
 

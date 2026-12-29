@@ -81,14 +81,13 @@ test('clear removes clients and pending challenges', () => {
     assert.deepEqual(collector.getAllChallenges(), []);
 });
 
-test('separate ClientCollector instances share the same module-level store', () => {
+test('separate ClientCollector instances keep isolated stores', () => {
     const writer = new ClientCollector();
     const reader = new ClientCollector();
 
     writer.addClient('client-1', {});
     writer.addChallenge('client-1', 'challenge-1');
 
-    // Documented behaviour: clients and challenges are not per instance.
-    assert.equal(reader.hasClient('client-1'), true);
-    assert.equal(reader.getChallenge('client-1'), 'challenge-1');
+    assert.equal(reader.hasClient('client-1'), false);
+    assert.equal(reader.getChallenge('client-1'), undefined);
 });

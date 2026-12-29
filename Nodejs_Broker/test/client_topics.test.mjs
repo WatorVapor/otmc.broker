@@ -7,8 +7,6 @@ const { ClientTopic } = await import('../client_topics.mjs');
 
 after(() => mock.restoreAll());
 
-// Subscriptions live in a module-level Map and there is no clear() helper.
-// Give every test its own topic namespace so tests cannot see each other.
 let testSequence = 0;
 function namespace() {
     testSequence += 1;
@@ -72,38 +70,43 @@ test('a literal mismatch prevents a wildcard subscription from matching', () => 
     assert.deepEqual(topics.getSubscriptions(`${base}/x/b/c`), []);
 });
 
-test('current behaviour: an exact subscription hides wildcard subscribers', () => {
+test('an exact subscription and a matching wildcard both receive the message', () => {
     const topics = new ClientTopic();
     const base = namespace();
 
     topics.addSubscription(`${base}/a/b`, 'exact-client');
     topics.addSubscription(`${base}/a/#`, 'wildcard-client');
 
-    // Known limitation: getSubscriptions() returns early when an exact
-    // subscription exists, so wildcard subscribers miss the message.
-    assert.deepEqual(topics.getSubscriptions(`${base}/a/b`), ['exact-client']);
+    assert.deepEqual(topics.getSubscriptions(`${base}/a/b`), ['exact-client', 'wildcard-client']);
 });
 
-test('current behaviour: overlapping wildcard patterns deliver duplicates', () => {
+test('overlapping subscriptions deliver to each client only once', () => {
     const topics = new ClientTopic();
     const base = namespace();
 
     topics.addSubscription(`${base}/a/#`, 'client-1');
     topics.addSubscription(`${base}/+/b`, 'client-1');
 
-    // Known limitation: every matching pattern contributes its clients.
-    assert.deepEqual(topics.getSubscriptions(`${base}/a/b`), ['client-1', 'client-1']);
+    assert.deepEqual(topics.getSubscriptions(`${base}/a/b`), ['client-1']);
 });
 
-test('current behaviour: a shorter literal subscription matches deeper topics', () => {
+test('a shorter literal subscription does not match deeper topics', () => {
     const topics = new ClientTopic();
     const base = namespace();
 
     topics.addSubscription(`${base}/a`, 'client-1');
 
-    // Known limitation: mathPatternSubscriptions() only compares the levels
-    // present in the subscribed topic, so `${base}/a` matches `${base}/a/b`.
-    assert.deepEqual(topics.getSubscriptions(`${base}/a/b`), ['client-1']);
+    assert.deepEqual(topics.getSubscriptions(`${base}/a/b`), []);
+});
+
+test('separate ClientTopic instances keep isolated stores', () => {
+    const writer = new ClientTopic();
+    const reader = new ClientTopic();
+    const base = namespace();
+
+    writer.addSubscription(`${base}/a`, 'client-1');
+
+    assert.deepEqual(reader.getSubscriptions(`${base}/a`), []);
 });
 
 test('removeSubscription removes only the given client and prunes empty topics', () => {

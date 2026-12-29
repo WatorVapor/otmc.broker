@@ -135,7 +135,7 @@ const exitMock = mock.method(process, 'exit', (code) => {
 });
 
 const { RedisConfig } = await import('../redis_config.mjs');
-const { ClientCollector } = await import('../client_collect.mjs');
+const { defaultBrokerState } = await import('../broker_state.mjs');
 
 after(() => {
     exitMock.mock.restore();
@@ -186,7 +186,7 @@ beforeEach(() => {
 
     config.mqtt = { host: '10.0.0.1', port: 18883 };
 
-    new ClientCollector().clear();
+    defaultBrokerState.collect.clear();
     logs.length = 0;
     errorLogs.length = 0;
 });
@@ -285,7 +285,7 @@ test('setup merges existing endpoints and deduplicates by host:port', async () =
 });
 
 test('the per-node endpoint advertises the current client count', async () => {
-    const collector = new ClientCollector();
+    const collector = defaultBrokerState.collect;
     collector.addClient('client-1', {});
     collector.addClient('client-2', {});
 
