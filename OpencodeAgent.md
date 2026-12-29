@@ -114,3 +114,6 @@ opencode run ClientTopic 精确订阅存在时通配订阅丢失；重叠订阅�
 ```bash
 opencode run GitHub Actions 没有跑过 https://github.com/WatorVapor/otmc.broker/actions/runs/52532508275/job/162529324439
 ```
+```bash
+opencode run WebSocket_Gate下面的docker-compose.yml内容，转移到上层的docker-compose.yml里面
+```
