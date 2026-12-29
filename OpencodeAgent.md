@@ -68,3 +68,8 @@ opencode run  Propose.MD改成Whitepaper.md，也包括中文，日语
 ```bash
 opencode run  Whitepaper-zh.md的新内容，修改 Whitepaper-ja.md和 Whitepaper.md
 ```
+
+```bash
+opencode run  Whitepaper-zh.md里面有大量的篇幅描述发布 ACL，想追加订阅的权限，默认{top}# 为基础权限，用户可以自我定制，但是需要在空间的证书里写入自定义字段，ACL会被保存再空间的证书文件里的自定义字段。
+```
+

@@ -1,0 +1,37 @@
+{
+  "name": "otmc-mqtt-client",
+  "version": "0.1.0",
+  "description": "OTMC MQTT 5 client library for Node.js and browsers, built on mqtt.js with certchain challenge signing.",
+  "type": "module",
+  "main": "./index.js",
+  "module": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./node": "./src/node.js",
+    "./browser": "./src/browser.js",
+    "./core": "./src/core.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "src",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "keywords": [
+    "mqtt",
+    "mqtt5",
+    "otmc",
+    "certchain",
+    "ecdsa"
+  ],
+  "license": "ISC",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "mqtt": "^5.16.0"
+  }
+}
