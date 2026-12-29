@@ -110,3 +110,7 @@ opencode run 当前实现 仅取最深 3 个哈希，未显式确认 Top/Interme
 ```bash
 opencode run ClientTopic 精确订阅存在时通配订阅丢失；重叠订阅重复投递；模块级全局 Map；解析器未设置 protocolVersion: 5 修改这个问题。
 ```
+
+```bash
+opencode run GitHub Actions 没有跑过 https://github.com/WatorVapor/otmc.broker/actions/runs/52532508275/job/162529324439
+```
