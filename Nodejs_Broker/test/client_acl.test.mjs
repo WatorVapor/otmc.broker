@@ -6,8 +6,6 @@ mock.method(console, 'log', () => {});
 
 const { ClientAcl } = await import('../client_acl.mjs');
 
-// The ACL store lives in a module-level Map, so every instance shares it.
-// Clear it before each test to keep the tests independent.
 beforeEach(() => new ClientAcl().clear());
 after(() => mock.restoreAll());
 
@@ -69,13 +67,12 @@ test('clear removes every ACL', () => {
     assert.deepEqual(acl.getAllAcls(), []);
 });
 
-test('separate ClientAcl instances share the same module-level store', () => {
+test('separate ClientAcl instances keep isolated stores', () => {
     const writer = new ClientAcl();
     const reader = new ClientAcl();
 
     writer.addAcl('client-1', ACL);
 
-    // Documented behaviour: the store is not per instance.
-    assert.equal(reader.getAcl('client-1'), ACL);
-    assert.deepEqual(reader.getAllAcls(), [ACL]);
+    assert.equal(reader.getAcl('client-1'), undefined);
+    assert.deepEqual(reader.getAllAcls(), []);
 });

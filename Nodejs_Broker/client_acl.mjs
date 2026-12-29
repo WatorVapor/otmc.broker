@@ -1,29 +1,26 @@
-
-const Acl = new Map();
-
 class ClientAcl {
   constructor() {
+    this.acls = new Map();
   }
   addAcl(clientId, acl) {
-    Acl.set(clientId, acl);
+    this.acls.set(clientId, acl);
   }
 
   removeAcl(clientId) {
-    Acl.delete(clientId);
+    this.acls.delete(clientId);
   }
 
   getAcl(clientId) {
-    return Acl.get(clientId);
+    return this.acls.get(clientId);
   }
 
   getAllAcls() {
-    return Array.from(Acl.values());
+    return Array.from(this.acls.values());
   }
 
   clear() {
-    Acl.clear();
+    this.acls.clear();
   }
 }
 
 export { ClientAcl };
-

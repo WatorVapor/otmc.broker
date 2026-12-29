@@ -1,0 +1,35 @@
+name: Nodejs_Broker tests
+
+on:
+  push:
+    paths:
+      - 'Nodejs_Broker/**'
+      - '.github/workflows/nodejs-broker-test.yml'
+  pull_request:
+    paths:
+      - 'Nodejs_Broker/**'
+      - '.github/workflows/nodejs-broker-test.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Nodejs_Broker
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Run Nodejs_Broker tests
+        run: npm test

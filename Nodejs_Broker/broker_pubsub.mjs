@@ -1,6 +1,6 @@
 import mqttPacket from 'mqtt-packet';
-import { ClientCollector } from './client_collect.mjs';
-import { ClientTopic } from './client_topics.mjs';
+import { defaultBrokerState } from './broker_state.mjs';
+import { topicInNamespace } from './certificate_acl.mjs';
 
 const MQTT_5_OPTION = {
   protocolVersion: 5
@@ -81,9 +81,9 @@ const topicMatchesFilter = (topic, filter) => {
 /**
  * Deliver a broker message to subscribers connected to this broker process.
  */
-const deliverToLocalSubscribers = (topic, payload, meta = {}) => {
-  const clientTopic = new ClientTopic();
-  const collector = new ClientCollector();
+const deliverToLocalSubscribers = (topic, payload, meta = {}, state = defaultBrokerState) => {
+  const clientTopic = state.topics;
+  const collector = state.collect;
   const clientIds = clientTopic.getSubscriptions(topic);
   const deliveredClients = new Set();
 
@@ -97,6 +97,11 @@ const deliverToLocalSubscribers = (topic, payload, meta = {}) => {
       continue;
     }
     if (targetClient.socket.destroyed || targetClient.socket.writable === false) {
+      continue;
+    }
+    const targetPolicy = targetClient.internal?.access?.get?.(clientId);
+    if (targetPolicy && !topicInNamespace(topic, targetPolicy.namespace)) {
+      console.log(`[BrokerPubSub] 拒绝跨 Space 本地投递: ${topic} -> ${clientId}`);
       continue;
     }
 

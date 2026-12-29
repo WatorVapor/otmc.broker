@@ -77,3 +77,43 @@ opencode run  Whitepaper-zh.md里面有大量的篇幅描述发布 ACL，想追�
 ```bash
 opencode run  根据Whitepaper-zh.md和当前的代码实现，生成plan.md，plan-ja.md，plan-zh.md 生成将来的计划文档，分成4个阶段，阶段1，阶段2，阶段3，阶段4 每个阶段大约1个月，优先级更低的都划归到阶段4，阶段1的优先级最高，阶段4的优先级最低。
 ```
+
+## 20261229
+```bash
+opencode run  签发端写入了扩展，但 Broker 未读取/执行，按证书扩展强制校验 SUBSCRIBE/PUBLISH，默认订阅 {T}/#，修改这个问题。
+```
+
+```bash
+opencode run  如果Space顶级证书里面没有写入自定义字段，使用默认的ACL规则。默认规则是" 
+{
+  "version": 1,
+  "type": "ceiling",
+  "namespace": "{T}",
+  "pub": ["{T}/{I}/{L}/#"],
+  "sub": ["{T}/#"]
+}
+"
+```
+
+```bash
+opencode run  如果Space顶级证书里面有写入自定义字段，无法读取的时候也使用Broker默认的ACL规则。
+```
+
+```bash
+opencode run  给Nodejs_Broker/test加上Github Actions CI。
+```
+
+```bash
+opencode run 当前实现 仅取最深 3 个哈希，未显式确认 Top/Intermediate/Leaf 对应关系与 Space 边界 要求 严格校验 T→I→L 绑定和 Space 命名空间边界
+```
+
+```bash
+opencode run ClientTopic 精确订阅存在时通配订阅丢失；重叠订阅重复投递；模块级全局 Map；解析器未设置 protocolVersion: 5 修改这个问题。
+```
+
+```bash
+opencode run GitHub Actions 没有跑过 https://github.com/WatorVapor/otmc.broker/actions/runs/52532508275/job/162529324439
+```
+```bash
+opencode run WebSocket_Gate下面的docker-compose.yml内容，转移到上层的docker-compose.yml里面
+```

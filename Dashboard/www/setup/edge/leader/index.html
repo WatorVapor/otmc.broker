@@ -113,9 +113,10 @@
               </a-form-item>
             </a-form>
             <p v-if="currentType.hasAcl" class="tip" style="margin: -4px 0 16px">
-              占位符 <span class="mono" v-pre>{{top}}</span> /
-              <span class="mono" v-pre>{{intermediate}}</span> /
-              <span class="mono" v-pre>{{leaf}}</span> 由 Broker 按证书链的 pubKeyHash 填充；
+              占位符 <span class="mono">{T}</span> /
+              <span class="mono">{I}</span> /
+              <span class="mono">{L}</span> 由 Broker 按证书链的 pubKeyHash 填充
+              （同时兼容旧的 <span class="mono" v-pre>{{top}}</span> 写法）；
               编辑后会实时同步到下方命令。
             </p>
 

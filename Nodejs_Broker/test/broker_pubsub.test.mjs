@@ -10,13 +10,14 @@ const {
     brokerPubSub,
     BROKER_SUBSCRIPTION_CHANNEL,
     BROKER_MESSAGE_CHANNEL,
+    deliverToLocalSubscribers,
 } = await import('../broker_pubsub.mjs');
-const { ClientCollector } = await import('../client_collect.mjs');
-const { ClientTopic } = await import('../client_topics.mjs');
+const { defaultBrokerState } = await import('../broker_state.mjs');
 
 afterEach(() => {
     brokerPubSub.setTransport(null);
     brokerPubSub.clearRemoteSubscriptions();
+    defaultBrokerState.clear();
 });
 after(() => mock.restoreAll());
 
@@ -113,6 +114,33 @@ test('wildcard remote subscriptions match MQTT topic filters', async () => {
     assert.deepEqual(brokerB.getRemoteBrokerIdsForTopic('alerts/high/disk'), ['broker-a']);
 });
 
+test('local delivery rejects a subscriber outside the topic Space namespace', () => {
+    const clientId = `${namespace()}-target`;
+    const socket = {
+        writes: [],
+        write(chunk) {
+            this.writes.push(Buffer.from(chunk));
+            return true;
+        },
+    };
+    const target = {
+        socket,
+        internal: {
+            access: new Map([[clientId, { namespace: 'space-a' }]]),
+        },
+    };
+    defaultBrokerState.collect.addClient(clientId, target);
+    defaultBrokerState.topics.addSubscription('space-b/private/x', clientId);
+
+    const delivered = deliverToLocalSubscribers(
+        'space-b/private/x',
+        Buffer.from('cross-space')
+    );
+
+    assert.equal(delivered, 0);
+    assert.equal(socket.writes.length, 0);
+});
+
 test('publishes cross broker messages to local subscribers exactly once', async () => {
     const network = createInMemoryNetwork();
     const base = namespace();
@@ -126,8 +154,8 @@ test('publishes cross broker messages to local subscribers exactly once', async 
         },
     };
     const clientId = `${base}-client`;
-    new ClientCollector().addClient(clientId, { socket });
-    new ClientTopic().addSubscription(topicName, clientId);
+    defaultBrokerState.collect.addClient(clientId, { socket });
+    defaultBrokerState.topics.addSubscription(topicName, clientId);
 
     let localDeliveriesA = 0;
     const brokerA = await connectedBroker(network, 'broker-a', {

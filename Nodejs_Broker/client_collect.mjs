@@ -1,65 +1,61 @@
-const gClients = new Map();
-const pendingChallenges = new Map();
-
 class ClientCollector {
   constructor() {
+    this.clients = new Map();
+    this.pendingChallenges = new Map();
   }
   addClient(clientId, client) {
-    gClients.set(clientId, client);
+    this.clients.set(clientId, client);
   }
 
   removeClient(clientId) {
-    gClients.delete(clientId);
+    this.clients.delete(clientId);
   }
 
   getClient(clientId) {
     console.log('ClientCollector:getClient:clientId=<', clientId, '>');
-    //console.log('ClientCollector:getClient:gClients=<', gClients, '>'); 
-    //console.log('ClientCollector:getClient:client=<', gClients.get(clientId), '>');
-    return gClients.get(clientId);
+    return this.clients.get(clientId);
   }
 
   getAllClients() {
-    return Array.from(gClients.values());
+    return Array.from(this.clients.values());
   }
 
   addChallenge(clientId, challenge) {
-    pendingChallenges.set(clientId, challenge);
+    this.pendingChallenges.set(clientId, challenge);
   }
 
   getChallenge(clientId) {
-    return pendingChallenges.get(clientId);
+    return this.pendingChallenges.get(clientId);
   }
 
   removeChallenge(clientId) {
-    pendingChallenges.delete(clientId);
+    this.pendingChallenges.delete(clientId);
   }
 
   getAllChallenges() {
-    return Array.from(pendingChallenges.entries());
+    return Array.from(this.pendingChallenges.entries());
   }
 
   clear() {
-    gClients.clear();
-    pendingChallenges.clear();
+    this.clients.clear();
+    this.pendingChallenges.clear();
   }
 
   hasClient(clientId) {
-    return gClients.has(clientId);
+    return this.clients.has(clientId);
   }
 
   hasChallenge(clientId, challenge) {
-    console.log('ClientCollector:hasChallenge:pendingChallenges=<', pendingChallenges, '>');
+    console.log('ClientCollector:hasChallenge:pendingChallenges=<', this.pendingChallenges, '>');
     console.log('ClientCollector:hasChallenge:clientId=<', clientId, '>, challenge=<', challenge, '>');
-    const pendingChallenge = pendingChallenges.get(clientId);
+    const pendingChallenge = this.pendingChallenges.get(clientId);
     console.log('ClientCollector:hasChallenge:pendingChallenge=<', pendingChallenge, '>');
     return pendingChallenge && pendingChallenge === challenge;
   }
 
   getClientCount() {
-    return gClients.size;
+    return this.clients.size;
   }
 }
 
 export { ClientCollector };
-

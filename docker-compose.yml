@@ -1,8 +1,8 @@
 services:
-  haproxy:
+  haproxy-gate:
     #image: haproxy:lts-alpine
     build: ./HAProxy_Gate
-    container_name: otmc-haproxy
+    container_name: otmc-haproxy-gate
     volumes:
       - ./HAProxy_Gate/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
       - ./HAProxy_Gate/lua:/usr/local/etc/haproxy/lua:ro
@@ -28,8 +28,8 @@ services:
         reservations:
           memory: 32M
 
-  haproxy-syncbackend:
-    container_name: otmc-haproxy-syncbackend
+  haproxy-sync-backend:
+    container_name: otmc-haproxy-sync-backend
     image: node:26
     volumes:
       - ./HAProxy_Gate/dynamic-backend:/app
@@ -58,7 +58,7 @@ services:
       - otmc-broker:/var/run/otmc/
     network_mode : "host"
     depends_on:
-      - haproxy
+      - haproxy-gate
     deploy:
       resources:
         limits:
@@ -88,13 +88,25 @@ services:
         reservations:
           memory: 32M
 
-  valkey:
-    image: valkey/valkey:9.1
-    container_name: otmc-valkey
+  websocket-to-broker:
+    image: node:26
+    container_name: otmc-websocket-to-broker
+    user: "0:101"                 # root UID, nginx GID
+    restart: always
     volumes:
-      - ./valkey/valkey.conf:/etc/valkey/valkey.conf
-      - ./valkey_data:/data
-    command: valkey -c /etc/valkey/valkey.conf
+      - ./WebSocket_Gate/WebSocketToBroker:/app
+      - ./HAProxy_Gate/backends:/usr/local/etc/haproxy/backends:ro
+      - /opt/otmc-deploy/otmc.secret/broker/client_cert:/usr/local/etc/certs/client_cert:ro
+      - /opt/otmc-deploy/otmc.secret/broker/internal_cert:/usr/local/etc/certs/internal_cert:ro
+      - otmc-websocket:/var/run/otmc
+    working_dir: /app
+    command:
+      - sh
+      - -c
+      - |
+        umask 0007
+        exec node ./server.mjs
+    network_mode: "host"
     deploy:
       resources:
         limits:
@@ -102,6 +114,29 @@ services:
           memory: 256M
         reservations:
           memory: 32M
+
+  websocket-nginx-gate:
+    image: nginx:mainline
+    container_name: otmc-websocket-nginx-gate
+    restart: always
+    volumes:
+      - ./WebSocket_Gate/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./WebSocket_Gate/nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./WebSocket_Gate/www:/www
+      - otmc-websocket:/var/run/otmc
+      - /watorvapor/ecdsa-cert/certbot/etc:/etc/cert:ro
+      - /watorvapor/log/nginx:/log
+    network_mode: "host"
+    depends_on:
+      - websocket-to-broker
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 256M
+        reservations:
+          memory: 32M
+
 volumes:
   # 定义共享卷，用于传递 Unix socket 文件
   otmc-haproxy:
@@ -117,3 +152,9 @@ volumes:
       device: tmpfs
       o: "size=4m,mode=2770,uid=0,gid=101"  
   valkey_data:
+  otmc-websocket:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=4m,mode=2770,uid=0,gid=101"

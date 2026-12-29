@@ -1,10 +1,18 @@
 import mqttPacket from 'mqtt-packet';
 import crypto from 'node:crypto';
 import { ClientCertificate } from './client_certificate_.mjs';
-import { ClientCollector } from './client_collect.mjs';
-import { ClientAcl } from './client_acl.mjs';
-import { ClientTopic } from './client_topics.mjs';
+import { defaultBrokerState } from './broker_state.mjs';
 import { brokerPubSub } from './broker_pubsub.mjs';
+import {
+  resolveAclExtension,
+  resolveDefaultAclExtension,
+  resolveSpaceIdentity,
+  topicInNamespace,
+  filterInNamespace,
+  subscriptionAllowed,
+  topicMatchesAny,
+  intersectFilterLists
+} from './certificate_acl.mjs';
 
 const MQTT_5_OPTION = {
   protocolVersion: 5
@@ -19,10 +27,10 @@ const CLIENT_ID_BYTE_LENGTH = 8;
 
 
 class ClientSession {
-  constructor(socket) {
+  constructor(socket, state = defaultBrokerState) {
     this.socket = socket;
-    this.internal = new ClientSessionInternal();
-    this.parser = mqttPacket.parser();
+    this.internal = new ClientSessionInternal(state);
+    this.parser = mqttPacket.parser(MQTT_5_OPTION);
 
     this.parser.on('packet', (packet) => {
       this.handlePacket(socket, packet);
@@ -71,6 +79,7 @@ class ClientSession {
       this.internal.collect.removeClient(clientId);
       this.internal.collect.removeChallenge(clientId);
       this.internal.acl.removeAcl(clientId);
+      this.internal.access.delete(clientId);
       const removedTopics = this.internal.topics.removeClient(clientId);
       if (removedTopics && removedTopics.length > 0) {
         brokerPubSub.publishDisconnect(clientId);
@@ -84,10 +93,11 @@ class ClientSession {
 export { ClientSession };
 
 class ClientSessionInternal {
-  constructor() {
-    this.collect = new ClientCollector();
-    this.topics = new ClientTopic();
-    this.acl = new ClientAcl();
+  constructor(state = defaultBrokerState) {
+    this.collect = state.collect;
+    this.topics = state.topics;
+    this.acl = state.acl;
+    this.access = new Map();
   }
 
   handleConnect(socket, packet, client) {
@@ -168,7 +178,7 @@ class ClientSessionInternal {
 
     console.log('ClientSessionInternal:handleAuth:clientCert=<', clientCert, '>');
 
-    const cltCert = new ClientCertificate(clientCert,socket.clientId);
+    const cltCert = new ClientCertificate(clientCert, socket.clientId, this.collect);
 
     const isValid = cltCert.isValid();
     console.log('ClientSessionInternal:handleAuth:isValid=<', isValid, '>');
@@ -182,6 +192,33 @@ class ClientSessionInternal {
     const pubKeyHash = cltCert.getPublicKeyHash();
     console.log('ClientSessionInternal:handleAuth:pubKeyHash=<', pubKeyHash, '>');
 
+    let spaceBinding = null;
+    try {
+      if (typeof cltCert.getSpaceBinding === 'function') {
+        const binding = cltCert.getSpaceBinding();
+        if (!binding) {
+          throw new Error('certificate chain does not provide a valid T/I/L role binding');
+        }
+        spaceBinding = resolveSpaceIdentity(binding);
+      } else {
+        spaceBinding = resolveSpaceIdentity(pubKeyHash);
+      }
+      if (!Array.isArray(pubKeyHash) || pubKeyHash.length < 4) {
+        throw new Error('certificate chain does not provide T/I/L role hashes');
+      }
+      const deepest3 = pubKeyHash.slice(-3);
+      if (
+        deepest3[0] !== spaceBinding.T ||
+        deepest3[1] !== spaceBinding.I ||
+        deepest3[2] !== spaceBinding.L
+      ) {
+        throw new Error('certificate hashes do not match the verified T/I/L binding');
+      }
+    } catch (error) {
+      console.error('ClientSessionInternal:handleAuth:invalid certificate chain binding:', error);
+      this.sendConnack(socket, MQTT_5_REASON_CODE_NOT_AUTHORIZED);
+      return;
+    }
 
     if (!Array.isArray(authDataJson.challenges) || authDataJson.challenges.length === 0) {
       console.log('ClientSessionInternal:handleAuth:missing challenges');
@@ -197,13 +234,48 @@ class ClientSessionInternal {
       this.sendConnack(socket, MQTT_5_REASON_CODE_NOT_AUTHORIZED);
       return;
     }
-    const aclConfig = getAclConfig(pubKeyHash,challengeHash);
+    let embeddedAcl = null;
+    try {
+      try {
+        const aclExtensionJson = typeof cltCert.getAclExtensionJson === 'function'
+          ? cltCert.getAclExtensionJson()
+          : null;
+        embeddedAcl = (aclExtensionJson !== null && aclExtensionJson !== undefined)
+          ? resolveAclExtension(aclExtensionJson, spaceBinding)
+          : resolveDefaultAclExtension(spaceBinding);
+      } catch (error) {
+        console.error('ClientSessionInternal:handleAuth:unreadable certificate ACL extension, using default ACL:', error);
+        embeddedAcl = resolveDefaultAclExtension(spaceBinding);
+      }
+    } catch (error) {
+      console.error('ClientSessionInternal:handleAuth:failed to resolve default ACL:', error);
+      this.sendConnack(socket, MQTT_5_REASON_CODE_NOT_AUTHORIZED);
+      return;
+    }
+
+    const baseAcl = getAclConfig(spaceBinding, challengeHash);
+    let effective;
+    try {
+      effective = buildEffectiveAclConfig(baseAcl, embeddedAcl, spaceBinding);
+    } catch (error) {
+      console.error('ClientSessionInternal:handleAuth:failed to build ACL:', error);
+      this.sendConnack(socket, MQTT_5_REASON_CODE_NOT_AUTHORIZED);
+      return;
+    }
+    const aclConfig = effective.aclConfig;
+    const policy = effective.policy;
+
     const properties = {
       userProperties: {
         acl: JSON.stringify(aclConfig)
       }
     };
     this.acl.addAcl(socket.clientId, aclConfig);
+    if (policy) {
+      this.access.set(socket.clientId, policy);
+    } else {
+      this.access.delete(socket.clientId);
+    }
     console.log('ClientSessionInternal:handleAuth:properties=<', properties, '>');
     this.sendConnack(socket, MQTT_5_REASON_CODE_SUCCESS, properties, false);
   }
@@ -226,27 +298,32 @@ class ClientSessionInternal {
 
   handleSubscribe(socket, packet) {
     const granted = [];
+    const policy = this.access.get(socket.clientId);
+    const acl = this.acl.getAcl(socket.clientId) || [];
 
     packet.subscriptions.forEach((sub) => {
       console.log('ClientSessionInternal:handleSubscribe:sub=<', sub, '>');
-      const allowed = [];
-      this.acl.getAcl(socket.clientId).forEach((aclEntry) => {
-        console.log('ClientSessionInternal:handleSubscribe:aclEntry=<', aclEntry, '>');
-        if (aclEntry.action === 'all' || aclEntry.action === 'read') {
-          allowed.push(aclEntry.topic);
-        }
-      });
+      let allowed;
+      if (policy) {
+        allowed = filterInNamespace(sub.topic, policy.namespace) ? policy.sub : [];
+      } else {
+        allowed = [];
+        acl.forEach((aclEntry) => {
+          console.log('ClientSessionInternal:handleSubscribe:aclEntry=<', aclEntry, '>');
+          if (aclEntry.action === 'all' || aclEntry.action === 'read') {
+            allowed.push(aclEntry.topic);
+          }
+        });
+      }
       console.log('ClientSessionInternal:handleSubscribe:allowed=<', allowed, '>');
 
       let grantedQos = null;
-      for (const allowedTopic of allowed) {
-        if (matchTopic(sub.topic, allowedTopic)) {
-          grantedQos = sub.qos || 0;
-          console.log(`[Subscribe] ${socket.clientId} 订阅了: ${sub.topic}`);
-          this.topics.addSubscription(sub.topic,socket.clientId);
-          brokerPubSub.publishSubscribe(socket.clientId, sub.topic, grantedQos);
-          break;
-        }
+      const withinSpace = !policy || filterInNamespace(sub.topic, policy.namespace);
+      if (withinSpace && subscriptionAllowed(sub.topic, allowed)) {
+        grantedQos = sub.qos || 0;
+        console.log(`[Subscribe] ${socket.clientId} 订阅了: ${sub.topic}`);
+        this.topics.addSubscription(sub.topic,socket.clientId);
+        brokerPubSub.publishSubscribe(socket.clientId, sub.topic, grantedQos);
       }
 
       if (grantedQos !== null) {
@@ -306,19 +383,28 @@ class ClientSessionInternal {
     const { topic, payload, qos, messageId } = packet;
     console.log(`[Publish] 来自 ${socket.clientId} -> 主题 [${topic}] qos=${qos} mid=${messageId}: ${payload.toString()}`);
 
-    const allowed = [];
-    this.acl.getAcl(socket.clientId).forEach((aclEntry) => {
-      console.log('ClientSessionInternal:handlePublish:aclEntry=<', aclEntry, '>');
-      if (aclEntry.action === 'all' || aclEntry.action === 'write') {
-        allowed.push(aclEntry.topic);
-      }
-    });
-    console.log('ClientSessionInternal:handlePublish:allowed=<', allowed, '>');
-
-    // 授权判定
+    const policy = this.access.get(socket.clientId);
+    const acl = this.acl.getAcl(socket.clientId) || [];
     let ok = false;
-    for (const allowedTopic of allowed) {
-      if (matchTopic(topic, allowedTopic)) { ok = true; break; }
+    if (policy) {
+      const namespaceOk = topicInNamespace(topic, policy.namespace);
+      const layerOk = namespaceOk && topicMatchesAny(topic, policy.layerPub);
+      const certOk = namespaceOk && (policy.certPub === null || topicMatchesAny(topic, policy.certPub));
+      ok = namespaceOk && layerOk && certOk;
+      console.log('ClientSessionInternal:handlePublish:policy=<', policy, '> namespaceOk=<', namespaceOk, '> layerOk=<', layerOk, '> certOk=<', certOk, '>');
+    } else {
+      const allowed = [];
+      acl.forEach((aclEntry) => {
+        console.log('ClientSessionInternal:handlePublish:aclEntry=<', aclEntry, '>');
+        if (aclEntry.action === 'all' || aclEntry.action === 'write') {
+          allowed.push(aclEntry.topic);
+        }
+      });
+      console.log('ClientSessionInternal:handlePublish:allowed=<', allowed, '>');
+      // 授权判定
+      for (const allowedTopic of allowed) {
+        if (matchTopic(topic, allowedTopic)) { ok = true; break; }
+      }
     }
 
     if (ok) {
@@ -378,6 +464,11 @@ class ClientSessionInternal {
         console.log(`[Error] 无法找到客户端 ${targetClientId} 的连接`);
         continue;
       }
+      const targetPolicy = targetClient.internal?.access?.get?.(targetClientId);
+      if (targetPolicy && !topicInNamespace(topic, targetPolicy.namespace)) {
+        console.log(`[Forward] 拒绝跨 Space 投递: ${topic} -> ${targetClientId}`);
+        continue;
+      }
       const forwardMsg = {
         cmd: 'publish',
         topic,
@@ -404,22 +495,22 @@ class ClientSessionInternal {
 }
 
 
-const getAclConfig = (pubKeyHash,challengeHash) => {
-  console.log('ClientSessionInternal:getAclConfig:pubKeyHash=<', pubKeyHash, '>, challengeHash=<', challengeHash, '>');
-  if (!pubKeyHash || !challengeHash) {
-    console.log('ClientSessionInternal:getAclConfig:pubKeyHash or challengeHash is missing');
+const getAclConfig = (spaceBinding, challengeHash) => {
+  console.log('ClientSessionInternal:getAclConfig:spaceBinding=<', spaceBinding, '>, challengeHash=<', challengeHash, '>');
+  if (!spaceBinding || !spaceBinding.T || !spaceBinding.I || !spaceBinding.L || !challengeHash) {
+    console.log('ClientSessionInternal:getAclConfig:spaceBinding or challengeHash is missing');
     return [];
   }
-  const last3PublicKeyHash = pubKeyHash.slice(-3);
-  console.log('ClientSessionInternal:getAclConfig:last3PublicKeyHash=<', last3PublicKeyHash, '>');
+  const roles = [
+    { hash: spaceBinding.T, path: spaceBinding.T },
+    { hash: spaceBinding.I, path: `${spaceBinding.T}/${spaceBinding.I}` },
+    { hash: spaceBinding.L, path: `${spaceBinding.T}/${spaceBinding.I}/${spaceBinding.L}` },
+  ];
 
   const aclConfig = []
-  const separator = '/';
-  let current = '';
-  for(const hash of last3PublicKeyHash) {
-    current = current ? `${current}${separator}${hash}` : hash;
+  for(const { hash, path } of roles) {
     const aclEntry = {
-      topic: `${current}/#`,
+      topic: `${path}/#`,
       action: 'read'
     };
     if(challengeHash.has(hash)) {
@@ -430,6 +521,62 @@ const getAclConfig = (pubKeyHash,challengeHash) => {
   }
   console.log('ClientSessionInternal:getAclConfig:aclConfig=<', aclConfig, '>');
   return aclConfig;
+};
+
+const buildEffectiveAclConfig = (baseAcl, embeddedAcl, spaceBinding) => {
+  if (!spaceBinding || embeddedAcl.namespace !== spaceBinding.T) {
+    throw new Error('ACL namespace does not match the verified Space Top hash');
+  }
+  const layerPub = baseAcl
+    .filter((entry) => entry.action === 'all' || entry.action === 'write')
+    .map((entry) => entry.topic);
+  const certPub = embeddedAcl.pub;
+  const effectivePub = certPub === null
+    ? layerPub
+    : intersectFilterLists(layerPub, certPub);
+
+  const policy = {
+    namespace: embeddedAcl.namespace,
+    T: spaceBinding.T,
+    I: spaceBinding.I,
+    L: spaceBinding.L,
+    sub: embeddedAcl.sub,
+    layerPub,
+    certPub,
+    pub: effectivePub,
+  };
+
+  const entries = new Map();
+  const addAction = (topic, action) => {
+    const existing = entries.get(topic);
+    if (!existing) {
+      entries.set(topic, { topic, action });
+      return;
+    }
+    if (existing.action !== action) {
+      existing.action = 'all';
+    }
+  };
+
+  for (const baseEntry of baseAcl) {
+    const readAllowed = subscriptionAllowed(baseEntry.topic, embeddedAcl.sub);
+    const baseWrite = baseEntry.action === 'all' || baseEntry.action === 'write';
+    const writeAllowed = baseWrite && subscriptionAllowed(baseEntry.topic, effectivePub);
+    if (readAllowed && writeAllowed) addAction(baseEntry.topic, 'all');
+    else if (readAllowed) addAction(baseEntry.topic, 'read');
+    else if (writeAllowed) addAction(baseEntry.topic, 'write');
+  }
+  for (const subTopic of embeddedAcl.sub) {
+    addAction(subTopic, 'read');
+  }
+  for (const pubTopic of effectivePub) {
+    addAction(pubTopic, 'write');
+  }
+
+  return {
+    aclConfig: Array.from(entries.values()),
+    policy,
+  };
 };
 
 const matchTopic = (topic, aclTopic) => {

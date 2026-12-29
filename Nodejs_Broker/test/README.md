@@ -20,6 +20,7 @@ needed: every external dependency is mocked.
 | module | mocked dependencies |
 | --- | --- |
 | `client_acl.mjs` | none (console only) |
+| `certificate_acl.mjs` | none (pure DER/JSON ACL parsing and MQTT filter helpers) |
 | `client_collect.mjs` | none (console only) |
 | `client_topics.mjs` | none (console only) |
 | `config.mjs` | `fs`, `os` |
@@ -32,16 +33,21 @@ needed: every external dependency is mocked.
 ## Test layout
 
 - `client_acl.test.mjs` – per-client ACL map, overwrite/remove/clear.
+- `certificate_acl.test.mjs` – DER extension extraction, explicit T/I/L
+  binding, placeholder expansion, ACL schema/namespace validation, Space
+  boundary helpers, and MQTT filter containment/intersection.
 - `client_collect.test.mjs` – connected clients and pending challenges.
 - `client_topics.test.mjs` – exact / `+` / `#` subscriptions, cleanup, and
   the current wildcard limitations.
 - `config.test.mjs` – certificate reads, `tailscale0` IPv6 selection, and the
   Valkey / Redis configuration shape.
 - `client_certificate.test.mjs` – chain rebuild, root pinning, expiry, leaf
-  matching, and challenge-signature verification.
-- `client_session.test.mjs` – CONNECT/AUTH handshake, ACL generation,
-  SUBSCRIBE/UNSUBSCRIBE/PUBLISH handling, forwarding, PINGREQ/DISCONNECT and
-  `delete()`.
+  matching, explicit Top→Intermediate→Leaf binding, and challenge-signature
+  verification.
+- `client_session.test.mjs` – CONNECT/AUTH handshake, T/I/L binding checks,
+  default and certificate-embedded ACL enforcement on SUBSCRIBE/PUBLISH,
+  cross-Space local delivery refusal, SUBSCRIBE/UNSUBSCRIBE/PUBLISH handling,
+  forwarding, PINGREQ/DISCONNECT and `delete()`.
 - `client_session_pubsub.test.mjs` – `ClientSession` publishes subscription,
   unsubscription, message and disconnect events to the Pub/Sub bus.
 - `broker_pubsub.test.mjs` – cross-broker subscription registry sync, wildcard

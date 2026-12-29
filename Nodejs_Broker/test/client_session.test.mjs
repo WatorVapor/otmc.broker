@@ -18,6 +18,9 @@ const certificateState = {
     pubKeyHash: ['hash-1', 'hash-2', 'hash-3', 'hash-4'],
     verified: new Set(['hash-2']),
     challenges: null,
+    aclExtensionJson: null,
+    aclExtensionError: null,
+    spaceBinding: undefined,
 };
 
 class FakeClientCertificate {
@@ -37,6 +40,27 @@ class FakeClientCertificate {
         certificateState.challenges = challenges;
         return certificateState.verified;
     }
+
+    getAclExtensionJson() {
+        if (certificateState.aclExtensionError) {
+            throw certificateState.aclExtensionError;
+        }
+        return certificateState.aclExtensionJson;
+    }
+
+    getSpaceBinding() {
+        if (certificateState.spaceBinding !== undefined) {
+            return certificateState.spaceBinding;
+        }
+        const hashes = certificateState.pubKeyHash;
+        if (!Array.isArray(hashes) || hashes.length < 4) return null;
+        return {
+            T: hashes[hashes.length - 3],
+            I: hashes[hashes.length - 2],
+            L: hashes[hashes.length - 1],
+            verified: true,
+        };
+    }
 }
 
 mock.module('../client_certificate_.mjs', {
@@ -48,6 +72,7 @@ const { ClientSession } = await import('../client_session.mjs');
 const { ClientCollector } = await import('../client_collect.mjs');
 const { ClientAcl } = await import('../client_acl.mjs');
 const { ClientTopic } = await import('../client_topics.mjs');
+const { defaultBrokerState } = await import('../broker_state.mjs');
 
 after(() => mock.restoreAll());
 
@@ -125,13 +150,15 @@ function authData(overrides = {}) {
 }
 
 beforeEach(() => {
-    new ClientCollector().clear();
-    new ClientAcl().clear();
+    defaultBrokerState.clear();
     certificateState.certArgs = null;
     certificateState.isValid = true;
     certificateState.pubKeyHash = ['hash-1', 'hash-2', 'hash-3', 'hash-4'];
     certificateState.verified = new Set(['hash-2']);
     certificateState.challenges = null;
+    certificateState.aclExtensionJson = null;
+    certificateState.aclExtensionError = null;
+    certificateState.spaceBinding = undefined;
     logs.length = 0;
     errorLogs.length = 0;
 });
@@ -149,9 +176,9 @@ test('CONNECT registers the client, stores a challenge and replies with AUTH 0x1
     });
 
     assert.match(socket.clientId, /^client-1_broker_/);
-    assert.equal(new ClientCollector().getClient(socket.clientId), session);
+    assert.equal(session.internal.collect.getClient(socket.clientId), session);
 
-    const challenge = new ClientCollector().getChallenge(socket.clientId);
+    const challenge = session.internal.collect.getChallenge(socket.clientId);
     assert.equal(typeof challenge, 'string');
 
     const auth = onlyPacket(socket);
@@ -167,7 +194,7 @@ test('CONNECT without a client id generates one', () => {
     const socket = connect(session, {});
 
     assert.match(socket.clientId, /^client_.+_broker_/);
-    assert.equal(new ClientCollector().hasClient(socket.clientId), true);
+    assert.equal(session.internal.collect.hasClient(socket.clientId), true);
 });
 
 test('AUTH with an unsupported authentication method is rejected', () => {
@@ -230,6 +257,49 @@ test('AUTH with an invalid certificate chain is rejected', () => {
     assert.equal(certificateState.certArgs.clientId, 'client-1');
 });
 
+test('AUTH rejects a certificate chain without a valid T->I->L role binding', () => {
+    certificateState.spaceBinding = null;
+    const socket = createSocket();
+    socket.clientId = 'client-1';
+    const session = new ClientSession(socket);
+
+    session.handlePacket(socket, {
+        cmd: 'auth',
+        properties: {
+            authenticationMethod: 'certchain',
+            authenticationData: JSON.stringify(authData()),
+        },
+    });
+
+    assert.equal(onlyPacket(socket).reasonCode, REASON_NOT_AUTHORIZED);
+    assert.equal(socket.ended, true);
+    assert.equal(certificateState.challenges, null);
+});
+
+test('AUTH rejects a T/I/L binding that does not match the chain hashes', () => {
+    certificateState.spaceBinding = {
+        T: 'hash-3',
+        I: 'hash-2',
+        L: 'hash-4',
+        verified: true,
+    };
+    const socket = createSocket();
+    socket.clientId = 'client-1';
+    const session = new ClientSession(socket);
+
+    session.handlePacket(socket, {
+        cmd: 'auth',
+        properties: {
+            authenticationMethod: 'certchain',
+            authenticationData: JSON.stringify(authData()),
+        },
+    });
+
+    assert.equal(onlyPacket(socket).reasonCode, REASON_NOT_AUTHORIZED);
+    assert.equal(socket.ended, true);
+    assert.equal(certificateState.challenges, null);
+});
+
 test('AUTH with an empty verified-challenge set is rejected', () => {
     // Regression: handleAuth() used to check `challengeHash.length === 0`,
     // but verifySignature() returns a Set (which has .size, not .length), so
@@ -273,7 +343,7 @@ test('AUTH with missing or empty challenges is rejected without calling verifySi
     }
 });
 
-test('AUTH with a valid chain and signature returns CONNACK with the computed ACL', () => {
+test('AUTH with a valid chain and signature returns CONNACK with the default ACL when no extension is present', () => {
     const socket = createSocket();
     socket.clientId = 'client-1';
     const session = new ClientSession(socket);
@@ -300,11 +370,54 @@ test('AUTH with a valid chain and signature returns CONNACK with the computed AC
 
     const acl = JSON.parse(connack.properties.userProperties.acl);
     assert.deepEqual(acl, [
-        { topic: 'hash-2/#', action: 'all' },
+        { topic: 'hash-2/#', action: 'read' },
         { topic: 'hash-2/hash-3/#', action: 'read' },
-        { topic: 'hash-2/hash-3/hash-4/#', action: 'read' },
+        { topic: 'hash-2/hash-3/hash-4/#', action: 'all' },
     ]);
     assert.deepEqual(session.internal.acl.getAcl('client-1'), acl);
+});
+
+test('AUTH without a certificate ACL extension applies default sub {T}/# and pub {T}/{I}/{L}/#', () => {
+    const socket = createSocket();
+    socket.clientId = 'client-1';
+    const session = new ClientSession(socket);
+    const T = 'default-top';
+    const I = 'default-inter';
+    const L = 'default-leaf';
+    certificateState.pubKeyHash = ['default-root', T, I, L];
+    certificateState.verified = new Set([L]);
+
+    assert.equal(authenticate(session, socket).reasonCode, REASON_SUCCESS);
+
+    session.handlePacket(socket, {
+        cmd: 'subscribe',
+        messageId: 31,
+        subscriptions: [
+            { topic: `${T}/#`, qos: 1 },
+            { topic: 'other-space/#', qos: 1 },
+        ],
+    });
+    assert.deepEqual(onlyPacket(socket).granted, [1, REASON_NOT_AUTHORIZED]);
+    socket.writes.length = 0;
+
+    session.handlePacket(socket, {
+        cmd: 'publish',
+        topic: `${T}/${I}/${L}/ok`,
+        payload: Buffer.from('ok'),
+        qos: 1,
+        messageId: 32,
+    });
+    assert.equal(onlyPacket(socket).reasonCode, REASON_SUCCESS);
+    socket.writes.length = 0;
+
+    session.handlePacket(socket, {
+        cmd: 'publish',
+        topic: `${T}/${I}/denied`,
+        payload: Buffer.from('no'),
+        qos: 1,
+        messageId: 33,
+    });
+    assert.equal(onlyPacket(socket).reasonCode, REASON_NOT_AUTHORIZED);
 });
 
 test('AUTH accepts authenticationData as a Buffer', () => {
@@ -341,6 +454,212 @@ test('AUTH accepts the certificate under every supported alias', () => {
         assert.equal(onlyPacket(socket).reasonCode, REASON_SUCCESS, alias);
         assert.equal(certificateState.certArgs.clientCert, `PEM-${alias}`);
     }
+});
+
+function authenticate(session, socket) {
+    session.handlePacket(socket, {
+        cmd: 'auth',
+        properties: {
+            authenticationMethod: 'certchain',
+            authenticationData: JSON.stringify(authData()),
+        },
+    });
+    const connack = onlyPacket(socket);
+    socket.writes.length = 0;
+    return connack;
+}
+
+test('AUTH enforces a certificate-embedded sub ACL on SUBSCRIBE', () => {
+    const socket = createSocket();
+    socket.clientId = 'client-1';
+    const session = new ClientSession(socket);
+    const T = 'hash-2';
+    const I = 'hash-3';
+    certificateState.verified = new Set(['hash-4']);
+    certificateState.aclExtensionJson = JSON.stringify({
+        version: 1,
+        type: 'ceiling',
+        namespace: '{T}',
+        pub: ['{T}/{I}/{L}/#'],
+        sub: [`{T}/{I}/#`],
+    });
+
+    const connack = authenticate(session, socket);
+    assert.equal(connack.reasonCode, REASON_SUCCESS);
+
+    session.handlePacket(socket, {
+        cmd: 'subscribe',
+        messageId: 21,
+        subscriptions: [
+            { topic: `${T}/${I}/a`, qos: 1 },
+            { topic: `${T}/other`, qos: 1 },
+            { topic: `${T}/#`, qos: 1 },
+        ],
+    });
+
+    const suback = onlyPacket(socket);
+    assert.deepEqual(suback.granted, [1, REASON_NOT_AUTHORIZED, REASON_NOT_AUTHORIZED]);
+    assert.deepEqual(session.internal.topics.getSubscriptions(`${T}/${I}/a`), ['client-1']);
+    assert.deepEqual(session.internal.topics.getSubscriptions(`${T}/other`), []);
+});
+
+test('AUTH defaults embedded subscription to {T}/# when sub is absent', () => {
+    const socket = createSocket();
+    socket.clientId = 'client-1';
+    const session = new ClientSession(socket);
+    const T = 'hash-2';
+    certificateState.verified = new Set(['hash-4']);
+    certificateState.aclExtensionJson = JSON.stringify({
+        version: 1,
+        type: 'ceiling',
+        namespace: '{{top}}',
+        pub: ['{{top}}/{{intermediate}}/{{leaf}}/#'],
+    });
+
+    assert.equal(authenticate(session, socket).reasonCode, REASON_SUCCESS);
+
+    session.handlePacket(socket, {
+        cmd: 'subscribe',
+        messageId: 22,
+        subscriptions: [
+            { topic: `${T}/anything/deep`, qos: 0 },
+            { topic: 'other-space/#', qos: 0 },
+        ],
+    });
+
+    assert.deepEqual(onlyPacket(socket).granted, [0, REASON_NOT_AUTHORIZED]);
+});
+
+test('AUTH embedded pub ACL narrows PUBLISH but cannot exceed the layer ceiling', () => {
+    const socket = createSocket();
+    socket.clientId = 'client-1';
+    const session = new ClientSession(socket);
+    const T = 'hash-2';
+    const I = 'hash-3';
+    const L = 'hash-4';
+    certificateState.verified = new Set([L]);
+    certificateState.aclExtensionJson = JSON.stringify({
+        version: 1,
+        type: 'ceiling',
+        namespace: '{T}',
+        // Narrower than the layer ceiling for the leaf path.
+        pub: [`{T}/{I}/{L}/allowed/#`],
+        sub: [`{T}/#`],
+    });
+
+    assert.equal(authenticate(session, socket).reasonCode, REASON_SUCCESS);
+
+    session.handlePacket(socket, {
+        cmd: 'publish',
+        topic: `${T}/${I}/${L}/allowed/x`,
+        payload: Buffer.from('ok'),
+        qos: 1,
+        messageId: 23,
+    });
+    let ack = onlyPacket(socket);
+    assert.equal(ack.reasonCode, REASON_SUCCESS);
+    socket.writes.length = 0;
+
+    session.handlePacket(socket, {
+        cmd: 'publish',
+        topic: `${T}/${I}/${L}/denied`,
+        payload: Buffer.from('no'),
+        qos: 1,
+        messageId: 24,
+    });
+    ack = onlyPacket(socket);
+    assert.equal(ack.reasonCode, REASON_NOT_AUTHORIZED);
+    socket.writes.length = 0;
+
+    // A broad cert pub rule must still be bounded by the leaf layer ceiling.
+    certificateState.aclExtensionJson = JSON.stringify({
+        version: 1,
+        type: 'ceiling',
+        namespace: '{T}',
+        pub: [`{T}/#`],
+        sub: [`{T}/#`],
+    });
+    const socket2 = createSocket();
+    socket2.clientId = 'client-2';
+    const session2 = new ClientSession(socket2);
+    assert.equal(authenticate(session2, socket2).reasonCode, REASON_SUCCESS);
+
+    session2.handlePacket(socket2, {
+        cmd: 'publish',
+        topic: `${T}/outside-leaf`,
+        payload: Buffer.from('no'),
+        qos: 1,
+        messageId: 25,
+    });
+    assert.equal(onlyPacket(socket2).reasonCode, REASON_NOT_AUTHORIZED);
+    socket2.writes.length = 0;
+
+    session2.handlePacket(socket2, {
+        cmd: 'publish',
+        topic: `${T}/${I}/${L}/inside`,
+        payload: Buffer.from('yes'),
+        qos: 1,
+        messageId: 26,
+    });
+    assert.equal(onlyPacket(socket2).reasonCode, REASON_SUCCESS);
+});
+
+test('AUTH returns the effective ACL from the certificate extension in CONNACK', () => {
+    const socket = createSocket();
+    socket.clientId = 'client-1';
+    const session = new ClientSession(socket);
+    const T = 'hash-2';
+    const I = 'hash-3';
+    const L = 'hash-4';
+    certificateState.verified = new Set([L]);
+    certificateState.aclExtensionJson = JSON.stringify({
+        version: 1,
+        type: 'ceiling',
+        namespace: '{T}',
+        pub: [`{T}/{I}/${L}/#`],
+        sub: [`{T}/${I}/#`],
+    });
+
+    const connack = authenticate(session, socket);
+    const acl = JSON.parse(connack.properties.userProperties.acl);
+    assert.ok(acl.some((e) => e.topic === `${T}/${I}/#` && e.action === 'read'));
+    assert.ok(acl.some((e) => e.topic === `${T}/${I}/${L}/#` && e.action === 'all'));
+});
+
+test('AUTH falls back to the default ACL when an embedded ACL extension is unreadable or invalid', () => {
+    const errorCases = [
+        '{not-json',
+        JSON.stringify({ version: 1, type: 'ceiling', namespace: '{T}', sub: ['other/#'] }),
+        JSON.stringify({ version: 1, type: 'ceiling', namespace: '{I}' }),
+        JSON.stringify({ version: 2, type: 'ceiling', namespace: '{T}' }),
+    ];
+    for (const aclExtensionJson of errorCases) {
+        certificateState.aclExtensionJson = aclExtensionJson;
+        const socket = createSocket();
+        socket.clientId = 'client-1';
+        const session = new ClientSession(socket);
+
+        const connack = authenticate(session, socket);
+        assert.equal(connack.reasonCode, REASON_SUCCESS, aclExtensionJson);
+        assert.deepEqual(JSON.parse(connack.properties.userProperties.acl), [
+            { topic: 'hash-2/#', action: 'read' },
+            { topic: 'hash-2/hash-3/#', action: 'read' },
+            { topic: 'hash-2/hash-3/hash-4/#', action: 'all' },
+        ]);
+    }
+
+    certificateState.aclExtensionJson = null;
+    certificateState.aclExtensionError = new Error('MQTT ACL extension is not a UTF8String');
+    const socket = createSocket();
+    socket.clientId = 'client-1';
+    const session = new ClientSession(socket);
+    const connack = authenticate(session, socket);
+    assert.equal(connack.reasonCode, REASON_SUCCESS);
+    assert.deepEqual(JSON.parse(connack.properties.userProperties.acl), [
+        { topic: 'hash-2/#', action: 'read' },
+        { topic: 'hash-2/hash-3/#', action: 'read' },
+        { topic: 'hash-2/hash-3/hash-4/#', action: 'all' },
+    ]);
 });
 
 // ---------------------------------------------------------------------------
@@ -481,8 +800,8 @@ test('UNSUBSCRIBE only removes the requesting client and handles multiple topics
 
 function subscribeTarget(topicName, clientId = 'target-1') {
     const socket = createSocket();
-    new ClientCollector().addClient(clientId, { socket });
-    new ClientTopic().addSubscription(topicName, clientId);
+    defaultBrokerState.collect.addClient(clientId, { socket });
+    defaultBrokerState.topics.addSubscription(topicName, clientId);
     return socket;
 }
 
@@ -597,7 +916,7 @@ test('a rejected QoS 0 PUBLISH is dropped silently', () => {
 
 test('forwarding skips subscriptions whose client has disappeared', () => {
     const topicName = topic();
-    new ClientTopic().addSubscription(topicName, 'ghost-client');
+    defaultBrokerState.topics.addSubscription(topicName, 'ghost-client');
     const { session, socket } = authenticatedSession([
         { topic: `${topicName.split('/')[0]}/#`, action: 'all' },
     ]);
@@ -613,6 +932,36 @@ test('forwarding skips subscriptions whose client has disappeared', () => {
 
     assert.equal(socket.writes.length, 0);
     assert.ok(logs.some((args) => String(args[0]).includes('无法找到客户端')));
+});
+
+test('forwarding refuses to deliver a message across Space boundaries to another Space', () => {
+    const targetSocket = createSocket();
+    const target = new ClientSession(targetSocket);
+    const targetId = 'target-other-space';
+    targetSocket.clientId = targetId;
+    target.internal.collect.addClient(targetId, target);
+    target.internal.access.set(targetId, {
+        namespace: 'space-a',
+        sub: ['space-a/#'],
+        layerPub: [],
+        certPub: [],
+        pub: [],
+    });
+    const crossTopic = 'space-b/private/x';
+    target.internal.topics.addSubscription(crossTopic, targetId);
+
+    const { session, socket } = authenticatedSession([
+        { topic: 'space-b/#', action: 'all' },
+    ]);
+    session.handlePacket(socket, {
+        cmd: 'publish',
+        topic: crossTopic,
+        payload: Buffer.from('cross-space'),
+        qos: 0,
+    });
+
+    assert.equal(targetSocket.writes.length, 0);
+    assert.ok(logs.some((args) => String(args[0]).includes('拒绝跨 Space 投递')));
 });
 
 test('forwarding delivers the message to every subscriber', () => {
@@ -675,7 +1024,7 @@ test('delete removes the client, challenge, ACL and topic subscriptions', () => 
     const { session, socket } = authenticatedSession([
         { topic: `${topicName.split('/')[0]}/#`, action: 'all' },
     ]);
-    const collector = new ClientCollector();
+    const collector = session.internal.collect;
     collector.addClient(socket.clientId, session);
     collector.addChallenge(socket.clientId, 'challenge-1');
     session.internal.topics.addSubscription(topicName, socket.clientId);
@@ -719,13 +1068,22 @@ test('parse feeds a generated CONNECT packet into handleConnect', () => {
     assert.equal(onlyPacket(session.socket).cmd, 'auth');
 });
 
-test('parse swallows parser errors and logs them', () => {
+test('the session parser speaks MQTT 5 and accepts AUTH packets', () => {
     const session = new ClientSession(createSocket());
     const errorsBefore = errorLogs.length;
+    const authPacket = mqttPacket.generate(
+        {
+            cmd: 'auth',
+            reasonCode: REASON_CONTINUE_AUTH,
+            properties: {
+                authenticationMethod: 'certchain',
+                authenticationData: 'not-json',
+            },
+        },
+        { protocolVersion: 5 }
+    );
 
-    // AUTH is only parsable with protocolVersion 5; the session parser is
-    // created without options, so this exercises the error path.
-    assert.doesNotThrow(() => session.parse(Buffer.from([0xf0, 0x00])));
-
-    assert.ok(errorLogs.length > errorsBefore);
+    // AUTH packets are only parsable with protocolVersion 5.
+    assert.doesNotThrow(() => session.parse(authPacket));
+    assert.equal(errorLogs.length, errorsBefore);
 });

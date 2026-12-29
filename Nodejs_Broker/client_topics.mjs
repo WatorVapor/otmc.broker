@@ -1,85 +1,97 @@
-const subscriptions = new Map();
+const topicMatchesFilter = (topic, filter) => {
+  if (typeof topic !== 'string' || typeof filter !== 'string') {
+    return false;
+  }
+  const topicLevels = topic.split('/');
+  const filterLevels = filter.split('/');
+
+  for (let i = 0; i < filterLevels.length; i += 1) {
+    const filterLevel = filterLevels[i];
+    if (filterLevel === '#') {
+      return i === filterLevels.length - 1;
+    }
+    if (i >= topicLevels.length) {
+      return false;
+    }
+    if (filterLevel === '+') {
+      continue;
+    }
+    if (filterLevel !== topicLevels[i]) {
+      return false;
+    }
+  }
+
+  return topicLevels.length === filterLevels.length;
+};
 
 class ClientTopic {
   constructor() {
+    this.subscriptions = new Map();
   }
 
-  addSubscription(topic,clientId) {
+  addSubscription(topic, clientId) {
     console.log('ClientTopic:addSubscription:topic=<', topic, '>');
     console.log('ClientTopic:addSubscription:clientId=<', clientId, '>');
-    if(subscriptions.has(topic)) {
-      subscriptions.get(topic).add(clientId);
+    if (this.subscriptions.has(topic)) {
+      this.subscriptions.get(topic).add(clientId);
       return;
-    } else {
-      subscriptions.set(topic, new Set([clientId]));
     }
+    this.subscriptions.set(topic, new Set([clientId]));
   }
+
   removeSubscription(topic, clientId) {
     console.log('ClientTopic:removeSubscription:topic=<', topic, '>');
     console.log('ClientTopic:removeSubscription:clientId=<', clientId, '>');
-    const clients = subscriptions.get(topic);
+    const clients = this.subscriptions.get(topic);
     if (!clients) {
       return false;
     }
     const removed = clients.delete(clientId);
     if (clients.size === 0) {
-      subscriptions.delete(topic);
+      this.subscriptions.delete(topic);
     }
     return removed;
   }
 
   getSubscriptions(topic) {
     console.log('ClientTopic:getSubscriptions:topic=<', topic, '>');
-    console.log('ClientTopic:getSubscriptions:subscriptions=<', subscriptions, '>');
-    if(subscriptions.has(topic)) {
-      const targetSubs = subscriptions.get(topic);
-      console.log('ClientTopic:getSubscriptions:targetSubs=<', targetSubs, '>');
-      return Array.from(targetSubs);
-    }
+    console.log('ClientTopic:getSubscriptions:subscriptions=<', this.subscriptions, '>');
     return this.mathPatternSubscriptions(topic);
   }
 
   removeClient(clientId) {
     const removedTopics = [];
-    for(const [topic, clients] of subscriptions.entries()) {
+    for (const [topic, clients] of this.subscriptions.entries()) {
       if (clients.delete(clientId)) {
         removedTopics.push(topic);
       }
-      if(clients.size === 0) {
-        subscriptions.delete(topic);
+      if (clients.size === 0) {
+        this.subscriptions.delete(topic);
       }
     }
     return removedTopics;
   }
 
+  clear() {
+    this.subscriptions.clear();
+  }
+
   mathPatternSubscriptions(topic) {
     console.log('ClientTopic:mathPatternSubscriptions:topic=<', topic, '>');
-    const result = [];
-    for(const [subscribedTopic, clients] of subscriptions.entries()) {
+    const matchedClients = new Set();
+    for (const [subscribedTopic, clients] of this.subscriptions.entries()) {
       console.log('ClientTopic:mathPatternSubscriptions:subscribedTopic=<', subscribedTopic, '>');
-      const levels = topic.split('/');
-      const subLevels = subscribedTopic.split('/');
-      let match = true;
-      for(let i = 0; i < subLevels.length; i++) {
-        if(subLevels[i] === '#') {
-          break;
-        }
-        if(subLevels[i] === '+') {
-          continue;
-        }
-        if(levels[i] !== subLevels[i]) {
-          match = false;
-          break;
-        }
+      if (!topicMatchesFilter(topic, subscribedTopic)) {
+        continue;
       }
-      if(match) {
-        result.push(...clients);
+      for (const clientId of clients) {
+        matchedClients.add(clientId);
       }
     }
+    const result = Array.from(matchedClients);
     console.log('ClientTopic:mathPatternSubscriptions:result=<', result, '>');
     return result;
   }
-
 }
 
-export { ClientTopic };
+export { ClientTopic, topicMatchesFilter };
