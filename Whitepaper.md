@@ -1,10 +1,18 @@
 # OTMC Broker Whitepaper
 
-**Open, Permissionless MQTT Network**
+**An MQTT Network of Open Protocols, Self-Operated Nodes, and Independent Clusters**
 
-OTMC (Open Trustless MQTT Cluster) is an open, distributed MQTT messaging infrastructure designed for small-scale IoT environments.
+> **Operational Boundary Statement**
+>
+> The OTMC project does not operate a public MQTT Broker, nor a public Valkey/Redis cluster. Brokers and Valkey/Redis are deployed and operated by developers/node operators themselves.
+>
+> OTMC does not exclude or restrict anyone from using this code to build a cluster entirely of their own. Such independent clusters have, by default, no governance, routing, trust, SLA, or liability relationship with the OTMC project or its official/reference clusters (if any).
+>
+> What OTMC opens is the protocol specification, reference implementation, Space identity and ACL model, compatibility certification, node operator guides, and optional federation rules. Nodes and independent clusters are independent by default and do not automatically interconnect; cross-node and cross-cluster federation is an explicit, optional interconnection requiring rules from both sides. A compatible protocol does not mean joining the official network, and passing compatibility certification does not mean obtaining operational endorsement from the project.
 
-It enables anyone to create and operate their own MQTT Space without centralized registration or permission. Each Space maintains independent cryptographic ownership, identity management, routing, and access control, while participating in a shared distributed MQTT network.
+OTMC (Open Trustless MQTT Cluster) is an open, distributed MQTT messaging infrastructure specification and open-source implementation designed for small-scale IoT environments.
+
+It enables anyone to create and operate their own MQTT Space on nodes they own or choose, without centralized project approval or authorization. Each Space maintains independent cryptographic ownership, identity management, message routing, and access control; nodes are deployed and operated by developers themselves and are independent by default; any developer can also use this code to form a cluster entirely of their own. Under explicit federation configuration, nodes or clusters can optionally participate in cross-node and cross-cluster interconnection.
 
 In OTMC, each Space uses a **Top / Intermediate / Leaf three-tier identity and permission space**. All three tiers are derived from the **Base58 encoding of the SPKI SHA-256 fingerprint** of the mTLS client certificate public key, and map directly to MQTT Topic paths. The Broker confirms which tier a node belongs to through private-key signature challenges, then grants publish permissions according to tier. When a Leaf node does not hold the Intermediate private key, an Intermediate node can issue a **delegation token bound to the Leaf identity, limited in scope, and short-lived**. The Leaf submits the token via MQTT 5 enhanced authentication (`AUTH`, reason code `0x19`), temporarily elevating its publish permissions without disconnecting. Subscription permissions default to `{Top}/#` as the base permission within a Space. Space Owners can also customize them and write the publish/subscribe ACL rules into a custom extension field of the Space certificate; the Broker enforces the certificate-embedded ACL on `SUBSCRIBE`.
 
@@ -12,7 +20,10 @@ In OTMC, each Space uses a **Top / Intermediate / Leaf three-tier identity and p
 
 ## Key Features
 
-- **Permissionless Space Creation** — Anyone can create an MQTT Space without centralized account registration or administrator approval.
+- **Open Protocol and Open-Source Implementation** — OTMC specifications, reference implementation, SDKs, test suites, and compatibility certification are open; the project does not operate public infrastructure.
+- **Self-Operated Nodes** — MQTT Brokers and Valkey/Redis are deployed and operated by developers/node operators themselves; the project does not operate public Broker clusters or public Valkey/Redis clusters.
+- **Freedom to Build Independent Clusters** — Anyone can use OTMC code to build a cluster entirely of their own; independent clusters govern and operate themselves and have, by default, no relationship with the OTMC project or its official/reference clusters.
+- **Permissionless Space Creation** — Anyone can create an MQTT Space on nodes they own or choose, without centralized project account registration or administrator approval.
 - **Space Independence** — Each Space is an isolated trust, routing, and policy domain with its own certificate authority, device identities, ACL, and message namespace.
 - **Self-Sovereign Ownership** — Each Space has its own cryptographic owner identity. Ownership and management are controlled by the Space Owner.
 - **Independent PKI** — Each Space maintains its own certificate authority and device identity hierarchy.
@@ -27,14 +38,22 @@ In OTMC, each Space uses a **Top / Intermediate / Leaf three-tier identity and p
 - **Space-Based Routing** — Messages are routed according to the Space identified from the authenticated client certificate chain. Messages belonging to one Space are never delivered to another Space.
 - **Space-Based ACL** — Access control is defined per Space and enforced by the broker for both publishing and subscribing; publish permissions are determined by tier challenges, while subscription permissions default to `{Top}/#` and can be customized via the Space certificate's embedded ACL.
 - **Certificate-Embedded ACL** — The Space's publish and subscribe ACL is stored in a custom X.509 extension field (OID `1.3.6.1.4.1.99999.1.1`, UTF-8 JSON) inside the Space certificate. The ACL is signed together with the Space identity, is stored and distributed with the Space certificate file, and cannot be modified without invalidating the certificate chain.
-- **Distributed MQTT Cluster** — Designed for message routing and communication across multiple Broker nodes, using Space-scoped channels between nodes.
-- **Open Participation** — Independent developers and IoT projects can participate in the network.
+- **Intra-Node Cluster and Optional Federation** — Node operators can deploy their own multi-Broker + Valkey/Redis intra-node cluster; cross-node and cross-cluster interconnection is explicit, optional federation and is disabled by default.
+- **Open Governance and Compatibility Certification** — Open governance is implemented through an RFC process, Technical Steering Committee, security disclosure, node operator guides, `OTMC Compatible` compatibility certification, and trademark policy; the project does not approve node launches and does not control internal node operations.
+- **Open Deployment and Open Contribution** — Independent developers and IoT projects can deploy nodes, create Spaces, form independent clusters, and contribute code and specifications; OTMC does not promise public infrastructure or public SLAs.
 
 ---
 
 ## Non-Goals
 
 - **Not Large-Scale IoT** — OTMC is designed for small-scale, independently managed IoT environments. A typical deployment has about 10 devices per Space, with a recommended upper limit of 100 devices per Space.
+- **Not a Public Hosted Service** — The OTMC project does not operate a public MQTT Broker, does not operate a public Valkey/Redis cluster, and does not provide a public SLA. Node operators bear their own resource, SLA, rate-limiting, abuse-handling, and compliance responsibilities.
+- **Not a Public Redis/Valkey Operator** — Valkey/Redis is deployed and operated by node operators themselves; the project does not provide a public Redis/Valkey service.
+- **Not a Unified Cluster** — OTMC is not the only public cluster, nor does it require all deployments to interconnect. Anyone can form a completely independent OTMC-derived cluster, which has no default relationship with the project's official/reference cluster.
+- **Not Federated by Default** — Independent clusters, and independent clusters with the official/reference cluster, do not interconnect by default; federation requires an explicit charter and agreement by both sides.
+- **Not Official Node Approval** — The project does not approve node launches. An optional node registry is only for voluntary registration of Broker ID, public key, capabilities, contact information, and interoperability test results; registration is not required for self-use.
+- **Not Responsible for Derived Clusters** — The project is not responsible for the operation, security, compliance, SLA, billing, or abuse handling of third-party independent clusters, and does not endorse them.
+- **Not Unified Billing and Quotas** — Resource quotas, rate limits, billing, and abuse handling are set by node operators themselves and disclosed to their users; the project does not set up a public resource pool.
 - **Not a Centralized Identity Provider** — OTMC does not rely on a centralized identity provider or tenant registration. Each Space independently manages its own identities, certificates, and access policies.
 - **Not a Centralized ACL Database** — OTMC does not rely on a centralized ACL database. Each Space's ACL is embedded in its certificate, and brokers enforce a single Space's policy without needing a centralized database.
 - **No Ownership Transfer** — The current OTMC design does not support Space owner key recovery or ownership transfer. Ownership is controlled cryptographically.
@@ -43,7 +62,7 @@ In OTMC, each Space uses a **Top / Intermediate / Leaf three-tier identity and p
 - **MQTT 5 Protocol** — OTMC uses the MQTT 5 protocol.
   - Supported: QoS 0
   - Supported: MQTT 5 enhanced authentication (`AUTH` packets) for signature challenges and permission refresh
-  - Not supported: QoS 1, QoS 2, will messages, and other features
+  - Not supported: QoS 1, QoS 2, will messages, and other features; QoS 0 does not provide end-to-end reliable delivery guarantees, and node operators and Space Owners should assess reliability boundaries themselves
 
 ---
 
@@ -81,7 +100,7 @@ flowchart TB
         end
     end
 
-    subgraph BrokerCluster["MQTT Broker Open + Permissionless Cluster"]
+    subgraph BrokerCluster["MQTT Broker Nodes Deployed and Operated by Developers\n(Not a Project-Operated Public Cluster)"]
         direction LR
         B1["Broker Node 1"]
         B2["Broker Node 2"]
@@ -90,30 +109,32 @@ flowchart TB
         B5["Broker Node 5"]
     end
 
-    subgraph RedisCluster["Valkey / Redis Cluster"]
+    subgraph RedisCluster["Valkey / Redis Deployed by Node Operators\nThemselves\n(Not a Project-Operated Public Cluster)"]
         direction LR
         R1["Valkey Node 1"]
         R2["Valkey Node 2"]
         R3["Valkey Node 3"]
     end
 
-    SP1 -->|mTLS,\nroute to Broker by\nSpace certificate public key\nassign MQTT ACL| B1
-    SP2 -->|mTLS,\nroute to Broker by\nSpace certificate public key\nassign MQTT ACL| B2
-    SP3 -->|mTLS,\nroute to Broker by\nSpace certificate public key\nassign MQTT ACL| B3
-    SP4 -->|mTLS,\nroute to Broker by\nSpace certificate public key\nassign MQTT ACL| B4
-    SP5 -->|mTLS,\nroute to Broker by\nSpace certificate public key\nassign MQTT ACL| B5
-    SP6 -->|mTLS,\nroute to Broker by\nSpace certificate public key\nassign MQTT ACL| B5
+    SP1 -->|mTLS,\nconnect to chosen node\nroute by Space certificate public key\nassign MQTT ACL| B1
+    SP2 -->|mTLS,\nconnect to chosen node\nroute by Space certificate public key\nassign MQTT ACL| B2
+    SP3 -->|mTLS,\nconnect to chosen node\nroute by Space certificate public key\nassign MQTT ACL| B3
+    SP4 -->|mTLS,\nconnect to chosen node\nroute by Space certificate public key\nassign MQTT ACL| B4
+    SP5 -->|mTLS,\nconnect to chosen node\nroute by Space certificate public key\nassign MQTT ACL| B5
+    SP6 -->|mTLS,\nconnect to chosen node\nroute by Space certificate public key\nassign MQTT ACL| B5
 
-    B1 --> |Broker node discovery\nlow-volume cross-Broker messaging|R1
-    B2 --> |Broker node discovery\nlow-volume cross-Broker messaging|R2
-    B3 --> |Broker node discovery\nlow-volume cross-Broker messaging|R3
-    B4 --> |Broker node discovery\nlow-volume cross-Broker messaging|R1
-    B5 --> |Broker node discovery\nlow-volume cross-Broker messaging|R2
+    B1 --> |Intra-node discovery\ncross-node/cross-cluster federation (optional)|R1
+    B2 --> |Intra-node discovery\ncross-node/cross-cluster federation (optional)|R2
+    B3 --> |Intra-node discovery\ncross-node/cross-cluster federation (optional)|R3
+    B4 --> |Intra-node discovery\ncross-node/cross-cluster federation (optional)|R1
+    B5 --> |Intra-node discovery\ncross-node/cross-cluster federation (optional)|R2
 
     style Spaces fill:#FAFAFA,stroke:#888,stroke-width:2px,color:#333
     style BrokerCluster fill:#E8F4FD,stroke:#2A7,stroke-width:2px,color:#035
     style RedisCluster fill:#FDEDE8,stroke:#D63,stroke-width:2px,color:#830
 ```
+
+> Note: Both the Broker cluster and the Valkey/Redis cluster in the diagram are deployed and operated by developers/node operators themselves, not by the OTMC project as public infrastructure. Operators may deploy a multi-Broker + Valkey/Redis cluster within a node; cross-node and cross-cluster interconnection is explicit, optional federation and is disabled by default. Any third party may also use OTMC code to build a completely independent cluster that has, by default, no relationship with the project's official/reference cluster.
 
 ### Three-Tier Identity and Permission Space
 
@@ -213,7 +234,7 @@ sequenceDiagram
     autonumber
     participant D as Leaf Device
     participant B as Broker
-    participant V as Valkey Cluster
+    participant V as Valkey Cluster (Operator-Deployed)
 
     D->>B: mTLS CONNECT (certificate public-key fingerprint = L)
     B->>B: Identify Space T and tier L from certificate chain
@@ -298,9 +319,9 @@ Security constraints:
 sequenceDiagram
     autonumber
     participant DA as Device in Space A
-    participant G as mTLS Gateway
+    participant G as Node-Local mTLS Entry/Gateway
     participant BA as Broker Node A
-    participant V as Valkey Cluster
+    participant V as Valkey/Redis (Operator-Deployed)
     participant BB as Broker Node B
     participant DB as Device in Space A
 
@@ -314,10 +335,10 @@ sequenceDiagram
     V-->>BB: Deliver to same Space only
     BB->>BB: Validate SUBSCRIBE against Space certificate-embedded subscription ACL
     BB-->>DB: MQTT PUBLISH within Space A
-    Note over BA,BB: No message leaves its Space boundary
+    Note over BA,BB: No message leaves its Space boundary; cross-node/cross-cluster federation requires explicit configuration
 ```
 
-Each Space is an independent trust, routing, and policy domain. Its certificate hierarchy, ACL, and message namespace are isolated from every other Space. Space Owners manage their own identities, certificates, and access policies without relying on a centralized identity provider.
+Each Space is an independent trust, routing, and policy domain. Its certificate hierarchy, ACL, and message namespace are isolated from every other Space. Space Owners manage their own identities, certificates, and access policies without relying on a centralized identity provider. Node operators deploy Brokers and Valkey/Redis themselves and set their own resource, SLA, rate-limiting, and abuse-handling policies.
 
 ---
 
@@ -387,11 +408,13 @@ OTMC focuses on small-scale, independently managed IoT environments.
 - Recommended maximum: 100 devices per Space.
 - Independent ownership and PKI management.
 - Independent Space-scoped ACL and message routing.
-- No centralized account or tenant registration.
+- No project-centralized account or Space approval.
 - Simple identity and access management.
-- The same Space is routed to the same Broker node, reducing cross-node communication.
+- Nodes are deployed and operated by developers themselves; within the same node, the same Space is routed to the same Broker node, reducing cross-node communication; cross-node communication is disabled by default and explicitly configured when federated.
 - Each Space uses Top / Intermediate / Leaf three-tier identities, with Topic paths equal to public-key fingerprint paths.
 - Tier permissions are obtained through private-key signature challenges; a Leaf missing the Intermediate private key can temporarily elevate permissions through a delegation token.
+- Node operators are responsible for the deployment, resources, SLA, rate limiting, abuse handling, and compliance of Broker and Valkey/Redis.
+- Anyone can use OTMC code to build a cluster entirely of their own; independent clusters have no default relationship with the project's official/reference cluster.
 
 Each Space certificate carries its Space ACL (including publish and subscribe rules) in a custom X.509 extension field. When no custom subscription rules are written, the subscription permission defaults to the base permission `{T}/#`; the Space Owner can customize the subscription ACL in the certificate. The ACL is therefore bound to the Space identity and travels with the certificate chain; brokers enforce one Space's policy without needing a centralized ACL database.
 
@@ -399,12 +422,73 @@ Space ownership is cryptographically controlled. Owner key recovery and ownershi
 
 ---
 
+## Node Operations, Independent Clusters, and Optional Federation
+
+### Operational Boundaries
+
+The OTMC project does not operate a public Broker or public Valkey/Redis. Developers/node operators deploy and operate Brokers and Valkey/Redis themselves, and set their own policies for resources, SLA, rate limiting, billing, logging, compliance, and abuse handling.
+
+OTMC does not exclude or restrict anyone from using this code to build a cluster entirely of their own. Such independent clusters have, by default, no governance, routing, trust, SLA, or liability relationship with the OTMC project and its official/reference clusters (if any).
+
+### Node Operator Responsibilities
+
+When deploying and operating their own node, node operators bear the following responsibilities:
+
+- Deploy and maintain MQTT Brokers and Valkey/Redis;
+- Enforce mTLS, certificate chain validation, ACL enforcement, MQTT 5 `AUTH` re-authentication, and Space channel isolation;
+- Set and publish their own resource quotas, rate limits, billing, SLA, log retention, backups, monitoring, and failure notifications;
+- Handle abuse, security incidents, appeals, and compliance matters for their own node;
+- Protect node private keys and operational credentials, and apply security updates promptly;
+- May voluntarily register with the optional node registry, publishing Broker ID, public key, capabilities, contact information, and interoperability test results; registration is not required for self-use.
+
+### Independent Clusters and Derived Deployment Statement
+
+OTMC's code and specifications are provided as open source. **No one is excluded from using OTMC code to build a cluster entirely of their own.** Such independent clusters may name themselves, govern themselves, operate autonomously, and set their own rules for resource policy, SLA, billing, compliance, and abuse handling.
+
+Independent clusters have, by default, **no relationship** with the OTMC project and its official/reference clusters (if any), including but not limited to:
+
+- **No governance relationship**: Independent clusters are not bound by the OTMC TSC, governance committee, or project policies;
+- **No routing relationship**: They do not interconnect with the OTMC official/reference cluster by default and do not automatically join a federation;
+- **No trust relationship**: They do not share certificate trust, Space registries, blocklists, delegation policies, or federation charters;
+- **No operational relationship**: The project is not responsible for their Brokers, Valkey/Redis, accounts, billing, SLA, or compliance;
+- **No trademark relationship**: Independent clusters may use descriptive phrasing such as "an independent cluster based on OTMC", but must not impersonate the "OTMC official cluster" or the "OTMC public network" unless they obtain explicit trademark authorization or compatibility certification.
+
+Independent clusters may choose for themselves whether to be compatible with the OTMC protocol, whether to participate in optional federation, and whether to apply for `OTMC Compatible` certification. **A compatible protocol does not mean belonging to the OTMC official network; passing compatibility certification does not mean obtaining the project's operational endorsement.**
+
+Any cross-cluster interconnection must be explicitly agreed by the relevant cluster operators, specifying the federation charter, routing rules, trust boundaries, blocklist sharing, dispute resolution, and exit mechanism. The default state is: **independent deployment, mutually unrelated, no automatic federation.**
+
+### Optional Federation
+
+Nodes and independent clusters are independent by default and do not automatically interconnect. Cross-node and cross-cluster federation is an explicit, optional interconnection that requires rules from both sides:
+
+- Federated nodes/clusters must pass interoperability testing and a security baseline;
+- Federation must define a charter, node rights and obligations, blocklist sharing, abuse contacts, dispute resolution, and exit mechanisms;
+- Cross-node Space routing, cross-node delegation token validity, and cross-node ACL expression must be explicitly defined;
+- Nodes/clusters may exit a federation at any time; Space certificates, ACLs, and configuration should be exportable and migratable;
+- The project does not operate a public federation network and does not promise default cross-node or cross-cluster interoperability.
+
+### Open Governance
+
+OTMC maintains the credibility of the protocol and ecosystem through open governance:
+
+- The **Technical Steering Committee (TSC)** is responsible for protocol specifications, RFCs, versions, and interoperability;
+- The **Security Response Group** is responsible for vulnerability disclosure, CVEs, and security advisories;
+- The **Trademark and Certification Committee** is responsible for `OTMC Compatible` compatibility certification and trademark usage rules;
+- **Working Groups** may cover protocol and interoperability, node operator guides, optional federation, developer experience, and other areas;
+- Node operator guides and operational policy templates are maintained by the community for node operators to adopt as they see fit;
+- The project does not approve node launches and does not control internal node operations; compatibility certification and trademark policy prevent nodes from impersonating the official project;
+- Governance meeting minutes, RFC status, security advisories, certified node lists, and roadmaps are public.
+
+Governance does not control internal node operations; the node operator community is a stakeholder, not a subject of approval. The project does not establish a public resource pool and does not promise public quotas or public SLAs.
+
+---
+
 ## Technology Stack
 
 - **Runtime:** Node.js
 - **Messaging Protocol:** MQTT 5
-- **Distributed Messaging:** Valkey / Redis Pub/Sub
-- **Routing:** Space-based message routing
+- **Distributed Messaging:** Valkey / Redis Pub/Sub (deployed by node operators themselves, not a project-operated public cluster)
+- **Routing:** Space-based message routing; intra-node cluster optional, cross-node/cross-cluster federation optional
 - **Access Control:** Space and three-tier identity-based publish/subscribe ACL embedded in a Space certificate custom extension; default base subscription permission `{T}/#`, customizable in the certificate
 - **Identity Identifier:** `Base58(SHA-256(SPKI_DER))` public-key fingerprint
 - **Permission Elevation:** Private-key signature challenge + Intermediate delegated signature + MQTT 5 `AUTH` re-authentication
@@ -418,9 +502,9 @@ Space ownership is cryptographically controlled. Owner key recovery and ownershi
 
 OTMC aims to make secure IoT messaging infrastructure open and accessible.
 
-Instead of relying on a centralized platform to manage every device and tenant, OTMC allows independent Spaces to establish their own identities, ACLs, and trust relationships within a shared messaging network while keeping each Space isolated.
+OTMC does not operate a public Broker or public Valkey/Redis, nor does it require all deployments to form a unified network; it opens the protocol, reference implementation, and Space identity/ACL model, letting developers deploy nodes themselves, build independent clusters entirely of their own, or establish cross-node and cross-cluster trust relationships under explicit federation rules, while keeping each Space isolated.
 
-**Create your Space. Own your identity. Connect your devices.**
+**Create your Space. Own your identity. Operate your node. Connect your devices.**
 
 ---
 
@@ -444,3 +528,9 @@ GitHub: https://github.com/WatorVapor/otmc.broker
 | Re-authentication | Client-initiated permission refresh via `AUTH(0x19)` |
 | Subscription ACL | Controls the range of subscribable Topics; default base permission is `{T}/#`, customizable via the Space certificate's embedded ACL |
 | Certificate-embedded ACL | Publish/subscribe rules stored in a Space certificate's custom extension field (OID `1.3.6.1.4.1.99999.1.1`, UTF-8 JSON) |
+| Node operator | A developer or organization that deploys and operates OTMC Broker and Valkey/Redis themselves; the project does not operate public nodes |
+| Intra-node cluster | A multi-Broker + Valkey/Redis cluster deployed by a single operator |
+| Independent cluster / derived cluster | A cluster built and fully autonomously operated by a third party using OTMC code; has no default governance, routing, trust, SLA, or liability relationship with the OTMC project and its official/reference cluster |
+| Official/reference cluster | A reference deployment maintained or designated by the OTMC project (if any); does not constitute a unified public network for all OTMC deployments |
+| Compatibility certification | Use of the `OTMC Compatible` mark after passing conformance tests; does not mean an official node, nor operational endorsement by the project |
+| Optional federation | Explicitly configured cross-node/cross-cluster interconnection requiring a charter and interoperability testing; disabled by default |
