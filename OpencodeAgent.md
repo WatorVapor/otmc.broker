@@ -73,3 +73,7 @@ opencode run  Whitepaper-zh.md的新内容，修改 Whitepaper-ja.md和 Whitepap
 opencode run  Whitepaper-zh.md里面有大量的篇幅描述发布 ACL，想追加订阅的权限，默认{top}# 为基础权限，用户可以自我定制，但是需要在空间的证书里写入自定义字段，ACL会被保存再空间的证书文件里的自定义字段。
 ```
 
+
+```bash
+opencode run  根据Whitepaper-zh.md和当前的代码实现，生成plan.md，plan-ja.md，plan-zh.md 生成将来的计划文档，分成4个阶段，阶段1，阶段2，阶段3，阶段4 每个阶段大约1个月，优先级更低的都划归到阶段4，阶段1的优先级最高，阶段4的优先级最低。
+```
