@@ -1,0 +1,35 @@
+name: Client_Mqtt Javascript_Client tests
+
+on:
+  push:
+    paths:
+      - 'Client_Mqtt/Javascript_Client/**'
+      - '.github/workflows/nodejs-client_mqtt-javascript-test.yml'
+  pull_request:
+    paths:
+      - 'Client_Mqtt/Javascript_Client/**'
+      - '.github/workflows/nodejs-client_mqtt-javascript-test.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-26.04
+    defaults:
+      run:
+        working-directory: Client_Mqtt/Javascript_Client
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Run Client_Mqtt/Javascript_Client tests
+        run: npm test
