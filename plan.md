@@ -52,7 +52,7 @@
 2. **Strict three-layer binding and Space boundary**
    - Explicitly identify Top / Intermediate / Leaf certificates in the chain and verify their `Base58(SHA-256(SPKI_DER))` equals `T/I/L`, with Top issuing Intermediate and Intermediate issuing Leaf.
    - Validate that publish, subscribe, and local delivery topics stay within the current Space `{T}`; prohibit cross-Space delivery.
-   - Align the signature-challenge time window across code and docs/spec to 5 minutes; preserve single-use nonce and `clientId` binding.
+   - Align the signature-challenge time window across code and docs/spec (code currently allows 5 minutes while `AGENTS.md` says 1 minute); preserve single-use nonce and `clientId` binding.
 3. **Fix broker session and protocol correctness**
    - Set `protocolVersion: 5` on the parser so standalone `AUTH` packets after connect parse correctly; fix `AUTH` error paths and socket closing.
    - Fix `ClientTopic.getSubscriptions()`: wildcard subscribers must not be missed when an exact subscription exists; overlapping wildcard patterns must not duplicate delivery; shorter literal subscriptions must not act as prefix matches.

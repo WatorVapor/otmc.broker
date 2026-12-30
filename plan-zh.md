@@ -52,7 +52,7 @@
 2. **严格三层绑定与 Space 边界**
    - 明确识别链中 Top / Intermediate / Leaf 三张证书，分别验证 `Base58(SHA-256(SPKI_DER))` 得到 `T/I/L`，确保 `Top` 签发 `Intermediate`、`Intermediate` 签发 `Leaf`。
    - 发布、订阅与本地投递均校验消息 Topic 位于当前 Space `{T}` 内，禁止跨 Space 投递。
-   - 将签名挑战时间窗在代码与文档/规范中统一为 5 分钟，保留 nonce 一次性与 `clientId` 绑定。
+   - 统一签名挑战时间窗与文档/规范（当前代码为 5 分钟、`AGENTS.md` 描述为 1 分钟，存在不一致），保留 nonce 一次性与 `clientId` 绑定。
 3. **修复 Broker 会话与协议正确性**
    - 解析器设置 `protocolVersion: 5`，确保连接建立后的独立 `AUTH` 报文可解析；修正 `AUTH` 错误路径与连接关闭行为。
    - 修复 `ClientTopic.getSubscriptions()`：精确订阅与通配订阅同时命中时不能遗漏，多个重叠通配规则不得重复投递，短字面量订阅不得误当前缀匹配。

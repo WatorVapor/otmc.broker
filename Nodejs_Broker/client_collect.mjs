@@ -32,15 +32,6 @@ class ClientCollector {
     this.pendingChallenges.delete(clientId);
   }
 
-  consumeChallenge(clientId, challenge) {
-    const pendingChallenge = this.pendingChallenges.get(clientId);
-    if (!pendingChallenge || pendingChallenge !== challenge) {
-      return false;
-    }
-    this.pendingChallenges.delete(clientId);
-    return true;
-  }
-
   getAllChallenges() {
     return Array.from(this.pendingChallenges.entries());
   }
