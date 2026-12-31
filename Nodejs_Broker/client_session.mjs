@@ -22,7 +22,8 @@ const MQTT_5_REASON_CODE_SUCCESS = 0x00;
 const MQTT_5_REASON_CODE_NO_SUBSCRIPTION_EXISTED = 0x11;
 const MQTT_5_REASON_CODE_NOT_AUTHORIZED = 0x87;
 const MQTT_5_GRANTED_CODE_NOT_AUTHORIZED = 0x87;
-const MQTT_5_REASON_CODE_RETAIN_NOT_SUPPORTED = 0x9a;
+// 0x9A (Retain not supported) is only valid in CONNACK/DISCONNECT, not PUBACK/PUBREC.
+const MQTT_5_REASON_CODE_RETAIN_NOT_SUPPORTED = MQTT_5_REASON_CODE_NOT_AUTHORIZED;
 const MQTT_5_REASON_CODE_UNSPECIFIED_ERROR = 0x80;
 // This broker only delivers at QoS 0. QoS 1/2 are accepted and downgraded.
 const SUPPORTED_QOS = 0;
@@ -405,7 +406,7 @@ class ClientSessionInternal {
     console.log(`[Publish] 来自 ${socket.clientId} -> 主题 [${topic}] qos=${requestedQos} mid=${messageId}: ${payload.toString()}`);
 
     const policy = this.access.get(socket.clientId);
-    const acl = this.acl.get(socket.clientId) || [];
+    const acl = this.acl.getAcl(socket.clientId) || [];
     let ok = false;
     if (policy) {
       const namespaceOk = topicInNamespace(topic, policy.namespace);

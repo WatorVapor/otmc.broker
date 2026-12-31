@@ -947,7 +947,7 @@ test('retain PUBLISH is rejected as unsupported and not forwarded', () => {
     assert.equal(targetSocket.writes.length, 0);
     const puback = onlyPacket(socket);
     assert.equal(puback.cmd, 'puback');
-    assert.equal(puback.reasonCode, 0x9a);
+    assert.equal(puback.reasonCode, REASON_NOT_AUTHORIZED);
 });
 
 test('QoS 0 retain PUBLISH is dropped because retain is unsupported', () => {
