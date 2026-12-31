@@ -155,3 +155,9 @@ jixu xiugai xiamian wenti
 - P0 工作项写了“定时器收尾”，但 redis_config.mjs  里的 endpoint 刷新定时器尚未追踪或清理；不过计划中阶段 3 的“修复进程退出：清理 endpoint 刷新定时器”已明确把它列为阶段 3 工作，因此可以视为已划到后续阶段。
 "
 ```
+
+```bash
+opencode run "
+ update plan*.md mark P0 fixed day as today.
+"
+```
