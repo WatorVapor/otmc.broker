@@ -150,6 +150,21 @@ class ClientSessionInternal {
   }
 
   handleAuth(socket, packet) {
+    // The pending challenge is single-use: consume it after this AUTH attempt
+    // (successful or not) so a captured response cannot be replayed.
+    const pendingChallenge = socket.clientId
+      ? this.collect.getChallenge(socket.clientId)
+      : undefined;
+    try {
+      this.handleAuthWithChallenge(socket, packet);
+    } finally {
+      if (socket.clientId && pendingChallenge !== undefined) {
+        this.collect.consumeChallenge(socket.clientId, pendingChallenge);
+      }
+    }
+  }
+
+  handleAuthWithChallenge(socket, packet) {
     console.log('ClientSessionInternal:handleAuth:packet=<', packet, '>');
 
     const props = packet.properties || {};

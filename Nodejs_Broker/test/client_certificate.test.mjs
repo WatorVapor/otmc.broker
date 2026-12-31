@@ -419,12 +419,32 @@ test('verifySignature rejects a signature made for a different challenge', () =>
     assert.ok(hasError('challenge not found or does not match'));
 });
 
-test('verifySignature rejects a stale or future timestamp', () => {
+test('verifySignature accepts timestamps within the 5-minute window', () => {
+    const { certificate, chain, hashes, challenge } = verifiedCertificate();
+
+    for (const offset of [-4 * 60 * 1000, 4 * 60 * 1000]) {
+        const data = {
+            challenge,
+            timeStamp: new Date(Date.now() + offset).toISOString(),
+        };
+        const verified = certificate.verifySignature([
+            {
+                data,
+                signature: signWith(chain.leaf, data),
+                algorithm: 'SHA256',
+                keyAddress: hashes[2],
+            },
+        ]);
+        assert.deepEqual([...verified], [hashes[2]], `offset ${offset}`);
+    }
+});
+
+test('verifySignature rejects a stale or future timestamp outside 5 minutes', () => {
     const { certificate, chain, hashes, challenge } = verifiedCertificate();
 
     for (const timeStamp of [
-        new Date(Date.now() - 2 * 60 * 1000).toISOString(),
-        new Date(Date.now() + 2 * 60 * 1000).toISOString(),
+        new Date(Date.now() - 6 * 60 * 1000).toISOString(),
+        new Date(Date.now() + 6 * 60 * 1000).toISOString(),
         'not-a-date',
     ]) {
         const data = { challenge, timeStamp };

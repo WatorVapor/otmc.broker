@@ -21,11 +21,14 @@ const certificateState = {
     aclExtensionJson: null,
     aclExtensionError: null,
     spaceBinding: undefined,
+    checkPendingChallenge: false,
 };
 
 class FakeClientCertificate {
-    constructor(clientCert, clientId) {
+    constructor(clientCert, clientId, collector) {
         certificateState.certArgs = { clientCert, clientId };
+        this.clientId = clientId;
+        this.collector = collector;
     }
 
     isValid() {
@@ -38,7 +41,19 @@ class FakeClientCertificate {
 
     verifySignature(challenges) {
         certificateState.challenges = challenges;
-        return certificateState.verified;
+        if (!certificateState.checkPendingChallenge) {
+            return certificateState.verified;
+        }
+        const verified = new Set();
+        for (const challenge of challenges) {
+            if (
+                certificateState.verified.has(challenge.keyAddress) &&
+                this.collector?.hasChallenge(this.clientId, challenge.data?.challenge)
+            ) {
+                verified.add(challenge.keyAddress);
+            }
+        }
+        return verified;
     }
 
     getAclExtensionJson() {
@@ -159,6 +174,7 @@ beforeEach(() => {
     certificateState.aclExtensionJson = null;
     certificateState.aclExtensionError = null;
     certificateState.spaceBinding = undefined;
+    certificateState.checkPendingChallenge = false;
     logs.length = 0;
     errorLogs.length = 0;
 });
@@ -490,6 +506,61 @@ function authenticate(session, socket) {
     socket.writes.length = 0;
     return connack;
 }
+
+test('AUTH consumes the challenge nonce and rejects a replay', () => {
+    certificateState.checkPendingChallenge = true;
+    const session = new ClientSession(createSocket());
+    const socket = connect(session, { clientId: 'replay-client' });
+    const challenge = session.internal.collect.getChallenge(socket.clientId);
+    assert.equal(typeof challenge, 'string');
+    assert.equal(onlyPacket(socket).cmd, 'auth');
+    socket.writes.length = 0;
+
+    const payload = authData({
+        challenges: [
+            {
+                ...authData().challenges[0],
+                data: { challenge, timeStamp: '2026-01-01T00:00:00.000Z' },
+            },
+        ],
+    });
+    const authPacket = {
+        cmd: 'auth',
+        properties: {
+            authenticationMethod: 'certchain',
+            authenticationData: JSON.stringify(payload),
+        },
+    };
+
+    session.handlePacket(socket, authPacket);
+    assert.equal(onlyPacket(socket).reasonCode, REASON_SUCCESS);
+    assert.equal(session.internal.collect.getChallenge(socket.clientId), undefined);
+    socket.writes.length = 0;
+
+    session.handlePacket(socket, authPacket);
+    const replayConnack = onlyPacket(socket);
+    assert.equal(replayConnack.cmd, 'connack');
+    assert.equal(replayConnack.reasonCode, REASON_NOT_AUTHORIZED);
+    assert.equal(socket.ended, true);
+});
+
+test('A failed AUTH attempt also consumes the pending challenge', () => {
+    const session = new ClientSession(createSocket());
+    const socket = connect(session, { clientId: 'failed-auth-client' });
+    assert.equal(typeof session.internal.collect.getChallenge(socket.clientId), 'string');
+    socket.writes.length = 0;
+
+    session.handlePacket(socket, {
+        cmd: 'auth',
+        properties: {
+            authenticationMethod: 'certchain',
+            authenticationData: '{not-json',
+        },
+    });
+
+    assert.equal(onlyPacket(socket).reasonCode, REASON_NOT_AUTHORIZED);
+    assert.equal(session.internal.collect.getChallenge(socket.clientId), undefined);
+});
 
 test('AUTH enforces a certificate-embedded sub ACL on SUBSCRIBE', () => {
     const socket = createSocket();

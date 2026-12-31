@@ -174,7 +174,7 @@ TLS クライアント証明書は `HAProxy_Gate` で終端されますが、認
    ```
 
 4. ブローカーは `cert` の最初の PEM をリーフとして扱い、設定された信頼ルートと中間証明書バンドルを使ってルート優先でチェーンを再構築します。信頼された自己署名ルートを要求し、有効期限と各リンクを検証し、最後の証明書が提供されたリーフであることを要求します。
-5. 各チャレンジについて、ブローカーは `challenge` がそのクライアントの保留中の値と一致すること、タイムスタンプが現在時刻から 5 分以内であること、署名が正確な `JSON.stringify({challenge,timeStamp})` バイトに対して有効であることを確認します。`keyAddress` は署名者証明書の SPKI DER に対する SHA-256 の Base58 です。実際にチャレンジに署名したキーのみが署名者として扱われます。
+5. 各チャレンジについて、ブローカーは `challenge` がそのクライアントの保留中の値と一致すること、タイムスタンプが現在時刻から 5 分以内であること、署名が正確な `JSON.stringify({challenge,timeStamp})` バイトに対して有効であることを確認します。`keyAddress` は署名者証明書の SPKI DER に対する SHA-256 の Base58 です。実際にチャレンジに署名したキーのみが署名者として扱われます。保留中のチャレンジは単回使用で、各 `AUTH` 試行（成功・失敗を問わず）後に消費されるため、再生された応答は拒否されます。
 
 `OutTest/client_mtls/index.js` と `follower.js` が現在の参照/テストクライアントです。`index.js` は `mqtts://mqtt-edge.wator.xyz:8883` をハードコードし、`./server_cert/server-root.crt`、`./client_cert/client.space.chain.ca.crt`、`./client_cert/client-space-leaf.key` を読み込みます。`follower.js` はチェックイン済みの `client-follower-leaf.{crt,key}` と `server-root.crt` を読み込みます。ホストの証明書ディレクトリをマウントして実行するには `OutTest/client_mtls/tc-lua_client_certs.bash` を使用してください。
 
