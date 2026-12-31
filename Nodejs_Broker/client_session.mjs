@@ -113,7 +113,9 @@ class ClientSessionInternal {
     if (packet.will) {
       console.log('ClientSessionInternal:handleConnect:will messages are not supported, rejecting connection');
       this.sendConnack(socket, MQTT_5_REASON_CODE_UNSPECIFIED_ERROR, {
-        reasonString: 'Will messages are not supported'
+        reasonString: 'Will messages are not supported',
+        maximumQoS: SUPPORTED_QOS,
+        retainAvailable: false
       });
       return;
     }
@@ -433,11 +435,19 @@ class ClientSessionInternal {
       if (requestedRetain) {
         console.log(`[Publish] ${socket.clientId} retain 不支持 (retain not supported)，拒绝发布到: ${topic}`);
         if (requestedQos === 1) {
-          this.sendPuback(socket, { messageId, reasonCode: MQTT_5_REASON_CODE_RETAIN_NOT_SUPPORTED });
+          this.sendPuback(socket, {
+            messageId,
+            reasonCode: MQTT_5_REASON_CODE_RETAIN_NOT_SUPPORTED,
+            properties: { reasonString: 'Retain is not supported' }
+          });
         } else if (requestedQos === 2) {
-          this.sendPubrec(socket, { messageId, reasonCode: MQTT_5_REASON_CODE_RETAIN_NOT_SUPPORTED });
+          this.sendPubrec(socket, {
+            messageId,
+            reasonCode: MQTT_5_REASON_CODE_RETAIN_NOT_SUPPORTED,
+            properties: { reasonString: 'Retain is not supported' }
+          });
         }
-        // qos === 0：静默丢弃，不要回任何包
+        // qos === 0：没有确认包可携带原因码，只能静默丢弃
         return;
       }
 
@@ -473,19 +483,25 @@ class ClientSessionInternal {
     // qos === 0：静默丢弃，不要回任何包
   }
 
-  sendPuback(socket, { messageId, reasonCode = MQTT_5_REASON_CODE_SUCCESS }) {
+  sendPuback(socket, { messageId, reasonCode = MQTT_5_REASON_CODE_SUCCESS, properties }) {
     if (messageId == null) {
       console.warn('sendPuback: 缺少 messageId，跳过（QoS 0 不应调用）');
       return;
     }
     const pubAckObj = { cmd: 'puback', messageId, reasonCode };
+    if (properties) {
+      pubAckObj.properties = properties;
+    }
     console.log('ClientSessionInternal:sendPuback:pubAckObj=<', pubAckObj, '>');
     socket.write(mqttPacket.generate(pubAckObj, MQTT_5_OPTION));
   }
 
-  sendPubrec(socket, { messageId, reasonCode = MQTT_5_REASON_CODE_SUCCESS }) {
+  sendPubrec(socket, { messageId, reasonCode = MQTT_5_REASON_CODE_SUCCESS, properties }) {
     if (messageId == null) return;
     const pubRecObj = { cmd: 'pubrec', messageId, reasonCode };
+    if (properties) {
+      pubRecObj.properties = properties;
+    }
     socket.write(mqttPacket.generate(pubRecObj, MQTT_5_OPTION));
   }
 

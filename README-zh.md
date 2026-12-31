@@ -299,9 +299,9 @@ token 是 JSON，包含 `v`、`alg: ECDSA-P384-SHA384`、`ts`、`cid`、`payload
 
 Broker 进程：
 
-- 没有 retained 消息、持久化、will 或离线会话。支持 `UNSUBSCRIBE`，并返回 `UNSUBACK` 原因码 `0x00`（成功）或 `0x11`（不存在订阅）。
-- 转发的发布始终以 QoS 0 发出。QoS 2 不完整：会发送 `PUBREC`，但从不处理 `PUBREL`/`PUBCOMP`。
-- `ClientSession` 创建 parser 时没有设置 `protocolVersion: 5`，因此独立的 AUTH 包可能被 `mqtt-packet` 拒绝；CONNECT 仍可解析。
+- 仅以 QoS 0 投递。CONNACK 声明 `maximumQoS: 0`；QoS 1/2 的 SUBSCRIBE 授予 QoS 0，QoS 1/2 的 PUBLISH 以 QoS 0 转发，并完成 `PUBACK`/`PUBREC` 与 `PUBREL`/`PUBCOMP` 握手，避免客户端挂起。
+- 不支持 retained 消息、will、持久化和离线会话。CONNACK 声明 `retainAvailable: false`；携带 will 的 CONNECT 会被拒绝，带 retain 标志的 PUBLISH 不会转发（QoS 1/2 返回失败的 PUBACK/PUBREC 并附带原因字符串 `Retain is not supported`，QoS 0 直接丢弃）。支持 `UNSUBSCRIBE`，返回 `UNSUBACK` 原因码 `0x00`（成功）或 `0x11`（不存在订阅）。
+- `ClientSession` 创建 parser 时设置了 `protocolVersion: 5`，AUTH 包可以正常解析。
 - `ClientTopic.getSubscriptions()` 在存在精确 topic 订阅者时只返回这些订阅者，因此在这种情况下通配符订阅者会漏掉消息。重叠的通配符模式可能导致重复投递，较短的精确订阅会被当作前缀匹配。跨 broker 投递也使用同一方法，但在写入前会按客户端 ID 去重。
 - `ClientAcl`、`ClientTopic` 和 `ClientCollector` 将状态存储在模块级映射中。不同实例会共享它。
 - `ClientSession.delete()` 会捕获清理错误并记录日志，因此清理失败不再从 socket close handler 抛出。
