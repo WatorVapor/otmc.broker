@@ -10,8 +10,21 @@
 //     "type": "ceiling",
 //     "namespace": "{T}",
 //     "pub": ["{T}/{I}/{L}/#"],
-//     "sub": ["{T}/#"]
+//     "sub": ["{T}/#"],
+//     // Optional, reserved for Phase 2 delegation (parsed and preserved in
+//     // Phase 1, not enforced until AUTH 0x19 re-authentication exists):
+//     "delegation": {
+//       "allowed": false,
+//       "scope": "{T}/{I}/#",
+//       "maxTtlSeconds": 300
+//     }
 //   }
+//
+// When `delegation` is omitted the normalized policy is
+// `{ allowed: false, scope: null, maxTtlSeconds: null }`. When `allowed` is
+// true and `scope` is omitted, the scope defaults to `{T}/{I}/#`; an explicit
+// scope must stay within `{T}/{I}/#` (an Intermediate cannot delegate Top
+// permissions).
 //
 // `{T}` / `{I}` / `{L}` (and the legacy `{{top}}` / `{{intermediate}}` /
 // `{{leaf}}` placeholders used by the dashboard templates) are expanded from
@@ -28,6 +41,14 @@ export const DEFAULT_ACL_EXTENSION = Object.freeze({
   namespace: '{T}',
   pub: Object.freeze(['{T}/{I}/{L}/#']),
   sub: Object.freeze(['{T}/#']),
+});
+
+// Reserved Phase 2 delegation-policy shape. `scope` is expanded with the
+// connection's verified T/I/L binding; it must not exceed `{T}/{I}/#`.
+export const DEFAULT_DELEGATION_POLICY = Object.freeze({
+  allowed: false,
+  scope: null,
+  maxTtlSeconds: null,
 });
 
 const PLACEHOLDERS = [
@@ -315,14 +336,56 @@ function parseRuleArray(value, name, hashes, namespace) {
   });
 }
 
+function parseDelegationPolicy(spec, hashes, namespace) {
+  const raw = spec.delegation;
+  if (raw === undefined) {
+    return { ...DEFAULT_DELEGATION_POLICY };
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('ACL delegation policy must be a JSON object');
+  }
+  if (typeof raw.allowed !== 'boolean') {
+    throw new Error('ACL delegation policy allowed must be a boolean');
+  }
+
+  let scope = null;
+  if (raw.scope !== undefined && raw.scope !== null) {
+    if (typeof raw.scope !== 'string') {
+      throw new Error('ACL delegation scope must be a string');
+    }
+    scope = validateRulePattern(expandPlaceholders(raw.scope, hashes), namespace);
+    const maxScope = `${hashes.T}/${hashes.I}/#`;
+    if (!filterCovers(maxScope, scope)) {
+      throw new Error(`ACL delegation scope exceeds {T}/{I}/#: ${raw.scope}`);
+    }
+  } else if (raw.allowed) {
+    scope = `${hashes.T}/${hashes.I}/#`;
+  }
+
+  let maxTtlSeconds = null;
+  if (raw.maxTtlSeconds !== undefined && raw.maxTtlSeconds !== null) {
+    if (!Number.isInteger(raw.maxTtlSeconds) || raw.maxTtlSeconds <= 0) {
+      throw new Error('ACL delegation maxTtlSeconds must be a positive integer');
+    }
+    maxTtlSeconds = raw.maxTtlSeconds;
+  }
+
+  return { allowed: raw.allowed, scope, maxTtlSeconds };
+}
+
 /**
  * Parse and validate the MQTT ACL JSON extension against an explicit verified
  * T/I/L binding.
  *
  * Returns:
- *   { version: 1, type: 'ceiling', namespace: T, sub: string[], pub: string[]|null }
+ *   {
+ *     version: 1, type: 'ceiling', namespace: T,
+ *     sub: string[], pub: string[]|null,
+ *     delegation: { allowed: boolean, scope: string|null, maxTtlSeconds: number|null }
+ *   }
  * `sub` defaults to [`${T}/#`] when the extension does not declare it.
  * `pub` is null when the extension does not declare it (no extra narrowing).
+ * `delegation` is validated and preserved for Phase 2; it is not enforced yet.
  */
 export function resolveAclExtension(jsonText, spaceIdentity) {
   const hashes = resolveSpaceIdentity(spaceIdentity);
@@ -360,12 +423,15 @@ export function resolveAclExtension(jsonText, spaceIdentity) {
     ? parseRuleArray(spec.pub, 'pub', hashes, namespace)
     : null;
 
+  const delegation = parseDelegationPolicy(spec, hashes, namespace);
+
   return {
     version: 1,
     type: 'ceiling',
     namespace,
     sub,
     pub,
+    delegation,
   };
 }
 

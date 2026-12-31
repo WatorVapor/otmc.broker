@@ -37,15 +37,17 @@ the real `openssl` binary in a temp dir and is skipped automatically if
 
 - `client_acl.test.mjs` – per-client ACL map, overwrite/remove/clear.
 - `certificate_acl.test.mjs` – DER extension extraction, explicit T/I/L
-  binding, placeholder expansion, ACL schema/namespace validation, Space
-  boundary helpers, and MQTT filter containment/intersection.
+  binding, placeholder expansion, ACL schema/namespace validation, reserved
+  Phase 2 delegation policy validation, Space boundary helpers, and MQTT
+  filter containment/intersection.
 - `certificate_e2e.test.mjs` – real `openssl`-generated root/parent/Top/
   Intermediate/Leaf chain driven through CONNECT/AUTH: embedded ACL
   enforcement, single-use challenge replay rejection, 5-minute timestamp
   window, and default fallback for missing or invalid ACL extensions.
 - `client_collect.test.mjs` – connected clients and pending challenges.
-- `client_topics.test.mjs` – exact / `+` / `#` subscriptions, cleanup, and
-  the current wildcard limitations.
+- `client_topics.test.mjs` – exact / `+` / `#` subscriptions, exact and
+  wildcard coexistence, deduplication, literal non-prefix matching, cleanup,
+  and per-instance isolation.
 - `config.test.mjs` – certificate reads, `tailscale0` IPv6 selection, and the
   Valkey / Redis configuration shape.
 - `client_certificate.test.mjs` – chain rebuild, root pinning, expiry, leaf
@@ -64,12 +66,9 @@ the real `openssl` binary in a temp dir and is skipped automatically if
 - `index.test.mjs` – UDS server bootstrap, connection wiring, disconnect
   cleanup and signal handling.
 
-## Known behaviour locked in by the tests
+## Behaviour locked in by the tests
 
-Some tests deliberately describe current (buggy) behaviour so a future fix is
-a visible test change:
-
-- `ClientTopic.getSubscriptions()` returns only exact-topic subscribers when
-  an exact subscription exists, so wildcard subscribers miss the message.
-- Overlapping wildcard patterns can deliver the same client twice.
-- A shorter literal subscription is treated as a prefix match.
+- `ClientTopic.getSubscriptions()` returns both exact-topic and matching
+  wildcard subscribers when an exact subscription exists.
+- Overlapping wildcard patterns deliver to each client only once.
+- A shorter literal subscription does not match deeper topics.

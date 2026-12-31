@@ -621,6 +621,9 @@ const buildEffectiveAclConfig = (baseAcl, embeddedAcl, spaceBinding) => {
     layerPub,
     certPub,
     pub: effectivePub,
+    // Reserved for Phase 2 AUTH 0x19 delegation; validated and preserved in
+    // Phase 1 but not enforced until re-authentication is implemented.
+    delegation: embeddedAcl.delegation,
   };
 
   const entries = new Map();

@@ -7,6 +7,7 @@ mock.method(console, 'error', () => {});
 const {
   MQTT_ACL_OID,
   DEFAULT_ACL_EXTENSION,
+  DEFAULT_DELEGATION_POLICY,
   extractAclJsonFromCertificate,
   extractAclJsonFromCertificates,
   resolveSpaceIdentity,
@@ -150,6 +151,7 @@ test('resolves both {T}/{I}/{L} and legacy {{top}}/{{intermediate}}/{{leaf}} pla
     namespace: T,
     pub: [`${T}/${I}/${L}/#`],
     sub: [`${T}/${I}/#`],
+    delegation: DEFAULT_DELEGATION_POLICY,
   });
 
   const legacy = resolveAclExtension(
@@ -181,7 +183,68 @@ test('resolves the default ACL rule when the certificate has no extension', () =
     namespace: T,
     pub: [`${T}/${I}/${L}/#`],
     sub: [`${T}/#`],
+    delegation: DEFAULT_DELEGATION_POLICY,
   });
+});
+
+test('reserves and validates the Phase 2 delegation policy schema', () => {
+  assert.deepEqual(DEFAULT_DELEGATION_POLICY, {
+    allowed: false,
+    scope: null,
+    maxTtlSeconds: null,
+  });
+
+  const enabled = resolveAclExtension(
+    JSON.stringify({
+      version: 1,
+      type: 'ceiling',
+      namespace: '{T}',
+      delegation: { allowed: true, maxTtlSeconds: 300 },
+    }),
+    HASHES
+  );
+  assert.deepEqual(enabled.delegation, {
+    allowed: true,
+    scope: `${T}/${I}/#`,
+    maxTtlSeconds: 300,
+  });
+
+  const narrowed = resolveAclExtension(
+    JSON.stringify({
+      version: 1,
+      type: 'ceiling',
+      namespace: '{T}',
+      delegation: { allowed: true, scope: '{T}/{I}/{L}/#', maxTtlSeconds: 60 },
+    }),
+    HASHES
+  );
+  assert.deepEqual(narrowed.delegation, {
+    allowed: true,
+    scope: `${T}/${I}/${L}/#`,
+    maxTtlSeconds: 60,
+  });
+
+  const invalidDelegations = [
+    null,
+    [],
+    { allowed: 'yes' },
+    { allowed: true, scope: '{T}/#' },
+    { allowed: true, scope: 'other-space/#' },
+    { allowed: true, scope: 42 },
+    { allowed: true, maxTtlSeconds: 0 },
+    { allowed: true, maxTtlSeconds: -1 },
+    { allowed: true, maxTtlSeconds: 1.5 },
+    { allowed: true, maxTtlSeconds: '300' },
+  ];
+  for (const delegation of invalidDelegations) {
+    const text = JSON.stringify({
+      version: 1,
+      type: 'ceiling',
+      namespace: '{T}',
+      delegation,
+    });
+    assert.throws(() => resolveAclExtension(text, HASHES), undefined, text);
+  }
 });
 
 test('defaults sub to {T}/# when absent and pub to null when absent', () => {
