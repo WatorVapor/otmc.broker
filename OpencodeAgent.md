@@ -131,4 +131,8 @@ opencode run 挑战时间窗文档未统一 修改这个问题,统一成5 分钟
 ```bash
 opencode run QoS 1/2、retain、will 未做清晰拒绝/降级，修改这个问题。QoS 1/2 降级成 QoS 0，retain/will 降级成不支持。
 ```
+
+
+```bash
+opencode run GitHub Actions 没有跑过 https://github.com/WatorVapor/otmc.broker/actions/runs/52644138561/job/162912992596
 ```
