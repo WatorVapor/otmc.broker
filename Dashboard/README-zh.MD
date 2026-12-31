@@ -29,8 +29,8 @@ dashboard/
 ### 1. 启动栈
 
 ```bash
-docker compose -f dashboard/docker-compose.yml up -d
-docker compose -f dashboard/docker-compose.yml config -q
+docker compose -f Dashboard/docker-compose.yml up -d
+docker compose -f Dashboard/docker-compose.yml config -q
 ```
 
 nginx 监听 `:10443`（TLS、HTTP/2、HTTP/3/QUIC）并提供 `www/`。它还将 `/api/v1/space/*` 代理到 SpaceService socket，并剥离 `/api/v1/space` 前缀。容器使用 `network_mode: host`，因此 `10443` 就是字面上的主机端口。
@@ -44,7 +44,7 @@ Compose 会同时启动 `dash-nginx` 和 `dash-space`。两者共享挂载在 `/
 `server.mjs` 对证书和 socket 使用绝对路径，其签名调用需要 `client_cert` 目录可写（它可以创建 CA serial）。使用辅助脚本，它会在 `node:26` 上挂载证书目录和 `/dev/shm/otmc-dashboard`：
 
 ```bash
-cd dashboard/SpaceService
+cd Dashboard/SpaceService
 ./run.x.bash            # 交互式 shell
 npm install             # 首次运行；使用 npm install，而不是 npm ci
 npm run dev             # 删除旧 socket，然后运行 server.mjs
@@ -71,7 +71,7 @@ nginx 将公共路由映射到服务的真实路由 `/sign/client/space-1st-leve
 
 ## 静态 UI
 
-- `www/index.html` 默认连接到 `wss://mqtt-browser.wator.xyz:8084/mqtt`。
+- `www/index.html` 默认连接到 `wss://mqtt-browser.wator.xyz/mqtt`。
 - 连接前，它从 IndexedDB 读取三个证书和一个不可导出的叶子密钥，然后向 WebSocket 子协议列表添加一个 base64url token：
 
   ```text
@@ -84,7 +84,7 @@ nginx 将公共路由映射到服务的真实路由 `/sign/client/space-1st-leve
 
 IndexedDB 数据库：`omtc-mtls-keystore`（注意拼写）。存储：`browser_leader_cert_and_keys`、`browser_follower_cert_and_keys`。键：`client-space-top`、`client-space-inter`、`client-space-leaf`。
 
-**此仓库中不存在实现 `auth.<token>` 子协议的 WebSocket 网关。** 默认 MQTT 端点是外部/测试基础设施；`ProxyWSS/` 是一个无关的、更简单的原型，不解析此 token。
+仓库中的 `WebSocket_Gate/` 实现了 `auth.<token>` 子协议。它作为根目录 `docker-compose.yml` 中的 `websocket-to-broker` 和 `websocket-nginx-gate` 包含在部署里；在把连接路由到 broker 后端之前，它会验证证书链和 token。`ProxyWSS/` 是另一个更简单的独立原型，不被此网关使用。
 
 ## 配置与密钥
 
@@ -104,7 +104,7 @@ IndexedDB 数据库：`omtc-mtls-keystore`（注意拼写）。存储：`browser
 - `dash-nginx` 和 `dash-space` 都必须挂载 `otmc-dashboard` 卷；否则 nginx 看不到 `space.api.sock`，API 路由返回 502/bad gateway。
 - compose 栈占用主机端口 `10443`；启动 `dash-nginx` 前先停止其他占用该端口的服务。
 - `npm run dev` 在启动前删除 socket。如果进程死亡，socket 可能保持陈旧状态直到下次启动。
-- 辅助脚本打开交互式 shell 并挂载 `$(pwd)`；请从 `dashboard/SpaceService` 运行它。
+- 辅助脚本打开交互式 shell 并挂载 `$(pwd)`；请从 `Dashboard/SpaceService` 运行它。
 - nginx 容器需要主机上存在 `/watorvapor/ecdsa-cert/certbot/etc`，否则 TLS 加载失败。
 - `SpaceService` 使用 `-CAcreateserial`；`client_cert` 挂载必须可写，否则签名失败。
-- `dashboard/www` 已提交并直接提供服务。不要期望其他地方有构建步骤来拾取更改。
+- `Dashboard/www` 已提交并直接提供服务。不要期望其他地方有构建步骤来拾取更改。

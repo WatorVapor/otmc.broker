@@ -90,10 +90,10 @@ and has an ignored `package-lock.json`.
 ### 1. Start the core ingress
 
 ```bash
-docker compose up -d --build --no-deps haproxy mqtt-broker-terminator
+docker compose up -d --build --no-deps haproxy-gate mqtt-broker-terminator
 ```
 
-Use `--no-deps`. `haproxy` declares `depends_on: mqtt-broker-nodejs`, and the
+Use `--no-deps`. `haproxy-gate` declares `depends_on: mqtt-broker-nodejs`, and the
 committed `mqtt-broker-nodejs` service runs `node ./index.mjs` without running
 `npm install`, so on a clean checkout it exits because `node_modules` is
 missing. Do not run a bare `docker compose up -d`: it also starts the broken
@@ -157,10 +157,11 @@ The helper also mounts `/dev/shm/otmc-dashboard` at `/var/run/otmc`.
 ### 5. Start WebSocket_Gate (optional)
 
 ```bash
-docker compose -f WebSocket_Gate/docker-compose.yml up -d
+docker compose up -d --build --no-deps websocket-to-broker websocket-nginx-gate
 ```
 
-This starts `websocket-to-broker` and `websocket-nginx-gate`. The nginx gate
+`WebSocket_Gate` is not a separate compose stack; both services are in the root
+`docker-compose.yml`. This starts `websocket-to-broker` and `websocket-nginx-gate`. The nginx gate
 listens on `:11443` (TLS, HTTP/2) and proxies WebSocket upgrades to
 `/var/run/otmc/websocket.mqtt.sock`. `websocket-to-broker` reads
 `HAProxy_Gate/backends` read-only at startup, so restart it after
@@ -180,7 +181,6 @@ All compose files parse:
 ```bash
 docker compose config -q
 docker compose -f Dashboard/docker-compose.yml config -q
-docker compose -f WebSocket_Gate/docker-compose.yml config -q
 ```
 
 `Nodejs_Broker`, `HAProxy_Gate/dynamic-backend`, and

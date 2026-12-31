@@ -78,7 +78,7 @@ AGENTS.md                      コーディングエージェント向け運用�
 ### 1. コアイングレスを起動
 
 ```bash
-docker compose up -d --build --no-deps haproxy mqtt-broker-terminator
+docker compose up -d --build --no-deps haproxy-gate mqtt-broker-terminator
 ```
 
 `--no-deps` を使用してください。`haproxy` は `depends_on: mqtt-broker-nodejs` を宣言していますが、コミットされている `mqtt-broker-nodejs` サービスは `npm install` を実行せずに `node ./index.mjs` を実行するため、クリーンなチェックアウトでは `node_modules` がなくて終了します。素の `docker compose up -d` は実行しないでください。壊れている `mqtt-broker-nodejs`、`haproxy-syncbackend`、および古い `valkey` サービスも起動してしまいます。
@@ -127,7 +127,7 @@ npm run dev
 ### 5. WebSocket_Gate を起動（任意）
 
 ```bash
-docker compose -f WebSocket_Gate/docker-compose.yml up -d
+docker compose up -d --build --no-deps websocket-to-broker websocket-nginx-gate
 ```
 
 これにより `websocket-to-broker` と `websocket-nginx-gate` が起動します。nginx ゲートは `:11443`（TLS、HTTP/2）でリッスンし、WebSocket アップグレードを `/var/run/otmc/websocket.mqtt.sock` へプロキシします。`websocket-to-broker` は起動時に `HAProxy_Gate/backends` を読み取り専用で読むため、`dynamic-backend` が新しいバックエンドを追加した後は再起動してください。対話型シェル:
@@ -146,7 +146,6 @@ node server.mjs
 ```bash
 docker compose config -q
 docker compose -f Dashboard/docker-compose.yml config -q
-docker compose -f WebSocket_Gate/docker-compose.yml config -q
 ```
 
 `Nodejs_Broker`、`HAProxy_Gate/dynamic-backend`、`Dashboard/SpaceService` には `node:test` スイートがあります。パッケージディレクトリ内で `./run.test.bash` または `npm test` を実行し、`node:26` 内で実行してください。これらは `--experimental-test-module-mocks` を使用し、証明書、Valkey、HAProxy、ソケット、`openssl` をモックします（SpaceService には実際の `openssl` を使うエンドツーエンドケースもあり、`openssl` がない場合は自動的にスキップされます）。他のパッケージの `npm test` スクリプトは意図的に終了コード 1 で終了します。lint、型チェック、CI はありません。

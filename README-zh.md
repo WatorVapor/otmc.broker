@@ -78,10 +78,10 @@ AGENTS.md                      面向编码代理的运维说明
 ### 1. 启动核心入口
 
 ```bash
-docker compose up -d --build --no-deps haproxy mqtt-broker-terminator
+docker compose up -d --build --no-deps haproxy-gate mqtt-broker-terminator
 ```
 
-使用 `--no-deps`。`haproxy` 声明了 `depends_on: mqtt-broker-nodejs`，而提交的 `mqtt-broker-nodejs` 服务直接运行 `node ./index.mjs` 而不执行 `npm install`，因此在干净检出中会因为缺少 `node_modules` 而退出。不要运行裸的 `docker compose up -d`：它还会启动损坏的 `mqtt-broker-nodejs`、`haproxy-syncbackend` 以及过时的 `valkey` 服务。
+使用 `--no-deps`。`haproxy-gate` 声明了 `depends_on: mqtt-broker-nodejs`，而提交的 `mqtt-broker-nodejs` 服务直接运行 `node ./index.mjs` 而不执行 `npm install`，因此在干净检出中会因为缺少 `node_modules` 而退出。不要运行裸的 `docker compose up -d`：它还会启动损坏的 `mqtt-broker-nodejs`、`haproxy-syncbackend` 以及过时的 `valkey` 服务。
 
 ### 2. 启动 broker
 
@@ -127,10 +127,10 @@ npm run dev
 ### 5. 启动 WebSocket_Gate（可选）
 
 ```bash
-docker compose -f WebSocket_Gate/docker-compose.yml up -d
+docker compose up -d --build --no-deps websocket-to-broker websocket-nginx-gate
 ```
 
-这会启动 `websocket-to-broker` 和 `websocket-nginx-gate`。nginx 网关监听 `:11443`（TLS、HTTP/2），并把 WebSocket 升级请求代理到 `/var/run/otmc/websocket.mqtt.sock`。`websocket-to-broker` 在启动时以只读方式读取 `HAProxy_Gate/backends`，因此 `dynamic-backend` 添加新后端后需要重启它。交互式 shell：
+`WebSocket_Gate` 不是独立的 compose 栈；这两个服务都在根目录的 `docker-compose.yml` 中。这会启动 `websocket-to-broker` 和 `websocket-nginx-gate`。nginx 网关监听 `:11443`（TLS、HTTP/2），并把 WebSocket 升级请求代理到 `/var/run/otmc/websocket.mqtt.sock`。`websocket-to-broker` 在启动时以只读方式读取 `HAProxy_Gate/backends`，因此 `dynamic-backend` 添加新后端后需要重启它。交互式 shell：
 
 ```bash
 cd WebSocket_Gate/WebSocketToBroker
@@ -146,7 +146,6 @@ node server.mjs
 ```bash
 docker compose config -q
 docker compose -f Dashboard/docker-compose.yml config -q
-docker compose -f WebSocket_Gate/docker-compose.yml config -q
 ```
 
 `Nodejs_Broker`、`HAProxy_Gate/dynamic-backend` 和 `Dashboard/SpaceService` 拥有 `node:test` 测试套件。请在 `node:26` 中通过 `./run.test.bash` 或在包目录内运行 `npm test` 执行。它们使用 `--experimental-test-module-mocks`，并 mock 证书、Valkey、HAProxy、socket 和 `openssl`（SpaceService 还包含一个真实 `openssl` 端到端用例，在缺少 `openssl` 时自动跳过）。其他包的 `npm test` 脚本故意以退出码 1 结束。没有 lint、类型检查或 CI。
