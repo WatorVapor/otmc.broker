@@ -2,7 +2,7 @@
 
 OTMC MQTT broker deployment: several independently started services plus a separate dashboard stack. Root `docker-compose.yml` is what actually runs; root `README.md` describes a planned Envoy/QUIC + C++26 design that compose does **not** start. Trust compose files and `run.x.bash` helpers over README prose.
 
-Repo layout: `Nodejs_Broker/` is the real broker; `HAProxy_Gate/` + `Nginx_Broker/` are the ingress; `dashboard/` is a separate stack; `CXX_Broker/` and `ProxyWSS/` are prototypes; `ValKey-Cluster/` is the production store.
+Repo layout: `Nodejs_Broker/` is the real broker; `HAProxy_Gate/` + `Nginx_Broker/` are the ingress; `Dashboard/` is a separate stack; `CXX_Broker/` and `ProxyWSS/` are prototypes; `ValKey-Cluster/` is the production store.
 
 ## Active data path
 
@@ -14,7 +14,7 @@ Client mTLS `:8883` -> `HAProxy_Gate` -> `Nginx_Broker` TLS `:18883` -> `Nodejs_
 - `HAProxy_Gate/` terminates client certificates; `lua/mqtt_route.lua` picks the `mqtt_backend_<nodeId>` with the smallest XOR distance between the last cert in the presented chain (leaf first, then chain order, so the root-most cert sent) and the backend ID. The XOR distance covers the entire Base58-decoded hash.
 - `Nodejs_Broker/redis_config.mjs` derives `nodeId` as Base58 of SHA-256 over the SPKI PEM of `internal_cert/internal-server.crt`. That same ID is the HAProxy backend suffix and the DHT key.
 - `Nodejs_Broker/config.mjs` advertises `config.mqtt` (`host`/`port`) into Valkey; `HAProxy_Gate/dynamic-backend/` reads `otmc:broker:store:endpoints` plus `otmc:broker:store:endpoint:<nodeId>` (pub/sub `otmc:broker:endpoint:update`), writes `HAProxy_Gate/backends/mqtt_backend_<nodeId>.cfg`, then reloads HAProxy.
-- `dashboard/` is a separate compose stack. `SpaceService/` is an OpenSSL signing API on `/var/run/otmc/space.api.sock` (host `/dev/shm/otmc-dashboard`, not the broker's `/dev/shm/otmc`); `app.mjs` holds the express app and `server.mjs` only owns the unix-socket listener, so the app is importable by tests. `WebPageService/` is a Vue/Vite app. Its nginx serves `dashboard/www` on `:10443` and proxies `/api/v1/space/*` to `space.api.sock`.
+- `Dashboard/` is a separate compose stack. `SpaceService/` is an OpenSSL signing API on `/var/run/otmc/space.api.sock` (host `/dev/shm/otmc-dashboard`, not the broker's `/dev/shm/otmc`); `app.mjs` holds the express app and `server.mjs` only owns the unix-socket listener, so the app is importable by tests. `WebPageService/` is a Vue/Vite app. Its nginx serves `Dashboard/www` on `:10443` and proxies `/api/v1/space/*` to `space.api.sock`.
 - `CXX_Broker/` and `ProxyWSS/` are prototypes, not in any compose file. `ProxyWSS/index.mjs` uses CommonJS `require` in `.mjs` and has no manifest; do not wire it in without fixing it.
 
 ## Commands
@@ -25,13 +25,13 @@ Both compose files parse:
 
 ```bash
 docker compose config -q
-docker compose -f dashboard/docker-compose.yml config -q
+docker compose -f Dashboard/docker-compose.yml config -q
 ```
 
-Core stack (use `--no-deps`; `haproxy` declares `depends_on: mqtt-broker-nodejs`, and the committed broker service exits immediately because it mounts only `Nodejs_Broker`, `valkey-cluster`, and `/dev/shm/otmc`, not the client/internal cert dirs):
+Core stack (use `--no-deps`; `haproxy-gate` declares `depends_on: mqtt-broker-nodejs`, and the committed broker service exits immediately because it mounts only `Nodejs_Broker`, `valkey-cluster`, and `/dev/shm/otmc`, not the client/internal cert dirs):
 
 ```bash
-docker compose up -d --build --no-deps haproxy nginx-broker
+docker compose up -d --build --no-deps haproxy-gate mqtt-broker-terminator
 ```
 
 Do not run bare `docker compose up -d`; it also starts the broken `mqtt-broker-nodejs`, `haproxy-syncbackend`, and `valkey` services.
@@ -46,16 +46,16 @@ node index.mjs
 
 A clean checkout has only `HAProxy_Gate/backends/empty.cfg`, so HAProxy has no DHT target and MQTT connects fail until `dynamic-backend` writes a `mqtt_backend_*` file. Run `HAProxy_Gate/dynamic-backend/run.x.bash` and then `node index.mjs` inside it. The compose `haproxy-syncbackend` service can read Valkey and write cfg files, but it has no Docker socket/CLI, so it cannot reload HAProxy.
 
-Dashboard stack (nginx serves `dashboard/www` on `:10443`; it starts neither `SpaceService` nor `WebPageService`):
+Dashboard stack (nginx serves `Dashboard/www` on `:10443`; compose starts `dash-nginx` and `dash-space`, not `WebPageService`):
 
 ```bash
-docker compose -f dashboard/docker-compose.yml up -d
+docker compose -f Dashboard/docker-compose.yml up -d
 ```
 
 Then start `SpaceService` from inside its helper, because `server.mjs` reads absolute cert/socket paths and its `openssl x509 -CAcreateserial` call writes the CA serial into the mounted `client_cert` directory (the helper mounts it read-write):
 
 ```bash
-cd dashboard/SpaceService && ./run.x.bash   # interactive shell
+cd Dashboard/SpaceService && ./run.x.bash   # interactive shell
 npm install && npm run dev                  # inside the shell
 ```
 
@@ -75,7 +75,7 @@ Manual checks:
 
 ## Dashboard UI
 
-- `dashboard/www` is committed and served directly by nginx; it is the deployed UI. The pages are hand-written standalone HTML (Vue + antdv loaded from CDN, no build step): `www/setup/{browser,edge}/{leader,follower}/index.html`, linked from `www/setup/index.html`. `browser/*` uses `antdv-next@1.7.0`, `edge/*` uses `ant-design-vue@4.2.6`; do not assume shared components or versions. In `www`, only `browser/leader` calls SpaceService (`POST /api/v1/space/sign/client/space-1st-level`); the other pages generate keys/CSRs locally, and `browser/follower` can import a leaf/chain into IndexedDB.
+- `Dashboard/www` is committed and served directly by nginx; it is the deployed UI. The pages are hand-written standalone HTML (Vue + antdv loaded from CDN, no build step): `www/setup/{browser,edge}/{leader,follower}/index.html`, linked from `www/setup/index.html`. `browser/*` uses `antdv-next@1.7.0`, `edge/*` uses `ant-design-vue@4.2.6`; do not assume shared components or versions. In `www`, only `browser/leader` calls SpaceService (`POST /api/v1/space/sign/client/space-1st-level`); the other pages generate keys/CSRs locally, and `browser/follower` can import a leaf/chain into IndexedDB.
 - `dashboard/WebPageService` is a separate Vite source tree. `npm run build` emits Vite's default `dist/` from `index.html` plus `setup/**/index.html`, never `www/`. Its inputs are `setup/{edge,leader,follower}/index.html` (there is no `browser` tree) and `setup/follower/index.html` imports `src/setup/fellower/` (misspelled), so it does not mirror the deployed `www` layout; edit `www` for deployed changes. Its `npm run dev` serves over a UDS (`/var/run/otmc/dashboard.sock` in the dashboard shm) with HMR pointed at `otmc-dashboard.wator.xyz:443`, so localhost:5173 does not behave like a normal dev server.
 
 ## Valkey cluster

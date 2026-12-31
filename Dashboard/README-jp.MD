@@ -29,8 +29,8 @@ dashboard/
 ### 1. スタックを起動
 
 ```bash
-docker compose -f dashboard/docker-compose.yml up -d
-docker compose -f dashboard/docker-compose.yml config -q
+docker compose -f Dashboard/docker-compose.yml up -d
+docker compose -f Dashboard/docker-compose.yml config -q
 ```
 
 nginx は `:10443`（TLS、HTTP/2、HTTP/3/QUIC）でリッスンし、`www/` を配信する。また `/api/v1/space/*` を SpaceService ソケットへプロキシし、`/api/v1/space` プレフィックスを除去する。コンテナは `network_mode: host` を使用するため、`10443` は文字通りのホストポートである。
@@ -44,7 +44,7 @@ Compose は `dash-nginx` と `dash-space` の両方を起動する。両者は `
 `server.mjs` は証明書とソケットに絶対パスを使用し、その署名呼び出しには `client_cert` ディレクトリが書き込み可能である必要がある（CA serial を作成できる）。`node:26` 上で証明書ディレクトリと `/dev/shm/otmc-dashboard` をマウントするヘルパーを使用する：
 
 ```bash
-cd dashboard/SpaceService
+cd Dashboard/SpaceService
 ./run.x.bash            # 対話型シェル
 npm install             # 初回実行。npm ci ではなく npm install を使用
 npm run dev             # 古いソケットを削除してから server.mjs を実行
@@ -71,7 +71,7 @@ nginx は公開ルートをサービスの実際のルート `/sign/client/space
 
 ## 静的 UI
 
-- `www/index.html` はデフォルトで `wss://mqtt-browser.wator.xyz:8084/mqtt` に接続する。
+- `www/index.html` はデフォルトで `wss://mqtt-browser.wator.xyz/mqtt` に接続する。
 - 接続前に IndexedDB から 3 つの証明書とエクスポート不可のリーフ鍵を読み取り、WebSocket サブプロトコルリストに base64url トークンを追加する：
 
   ```text
@@ -84,7 +84,7 @@ nginx は公開ルートをサービスの実際のルート `/sign/client/space
 
 IndexedDB データベース：`omtc-mtls-keystore`（綴りに注意）。ストア：`browser_leader_cert_and_keys`、`browser_follower_cert_and_keys`。キー：`client-space-top`、`client-space-inter`、`client-space-leaf`。
 
-**このリポジトリには、`auth.<token>` サブプロトコルを実装する WebSocket ゲートウェイは存在しない。** デフォルトの MQTT エンドポイントは外部/テスト用インフラストラクチャである。`ProxyWSS/` は無関係なより単純なプロトタイプであり、このトークンを解析しない。
+このリポジトリの `WebSocket_Gate/` が `auth.<token>` サブプロトコルを実装する。ルートの `docker-compose.yml` に `websocket-to-broker` と `websocket-nginx-gate` として含まれ、broker バックエンドへルーティングする前に証明書チェーンとトークンを検証する。`ProxyWSS/` は別のより単純なプロトタイプであり、このゲートウェイでは使用しない。
 
 ## 設定とシークレット
 
@@ -104,7 +104,7 @@ IndexedDB データベース：`omtc-mtls-keystore`（綴りに注意）。ス�
 - `dash-nginx` と `dash-space` の両方が `otmc-dashboard` ボリュームをマウントする必要がある。nginx が `space.api.sock` を見られず、API ルートが 502/bad gateway を返すため。
 - compose スタックはホストポート `10443` を使用する。`dash-nginx` を起動する前にそのポートを使う他のサービスを停止すること。
 - `npm run dev` は起動前にソケットを削除する。プロセスが死亡すると、次回起動までソケットが古いまま残る可能性がある。
-- ヘルパーは対話型シェルを開き、`$(pwd)` をマウントする。`dashboard/SpaceService` から実行すること。
+- ヘルパーは対話型シェルを開き、`$(pwd)` をマウントする。`Dashboard/SpaceService` から実行すること。
 - nginx コンテナはホスト上に `/watorvapor/ecdsa-cert/certbot/etc` が存在する必要があり、そうでなければ TLS の読み込みに失敗する。
 - `SpaceService` は `-CAcreateserial` を使用する。`client_cert` マウントは書き込み可能でなければならず、そうでなければ署名に失敗する。
-- `dashboard/www` はコミット済みで直接配信される。他の場所の変更をビルドステップが拾うことを期待しないこと。
+- `Dashboard/www` はコミット済みで直接配信される。他の場所の変更をビルドステップが拾うことを期待しないこと。

@@ -34,8 +34,8 @@ and nothing is generated into `www/`.
 ### 1. Start the stack
 
 ```bash
-docker compose -f dashboard/docker-compose.yml up -d
-docker compose -f dashboard/docker-compose.yml config -q
+docker compose -f Dashboard/docker-compose.yml up -d
+docker compose -f Dashboard/docker-compose.yml config -q
 ```
 
 nginx listens on `:10443` (TLS, HTTP/2, HTTP/3/QUIC) and serves `www/`. It also
@@ -61,7 +61,7 @@ serial). Use the helper, which mounts the cert directory and
 `/dev/shm/otmc-dashboard` on `node:26`:
 
 ```bash
-cd dashboard/SpaceService
+cd Dashboard/SpaceService
 ./run.x.bash            # interactive shell
 npm install             # first run; use npm install, not npm ci
 npm run dev             # removes the old socket, then runs server.mjs
@@ -110,7 +110,7 @@ HTTP API has no real authentication. Do not expose it beyond the local nginx.
 ## Static UI
 
 - `www/index.html` connects by default to
-  `wss://mqtt-browser.wator.xyz:8084/mqtt`.
+  `wss://mqtt-browser.wator.xyz/mqtt`.
 - Before connecting it reads three certificates and a non-exportable leaf key
   from IndexedDB, then adds a base64url token to the WebSocket subprotocol list:
 
@@ -133,9 +133,11 @@ IndexedDB database: `omtc-mtls-keystore` (note the spelling). Stores:
 `browser_leader_cert_and_keys`, `browser_follower_cert_and_keys`. Keys:
 `client-space-top`, `client-space-inter`, `client-space-leaf`.
 
-**No WebSocket gateway implementing the `auth.<token>` subprotocol is present in
-this repository.** The default MQTT endpoint is external/test infrastructure;
-`ProxyWSS/` is an unrelated, simpler prototype that does not parse this token.
+The repository's `WebSocket_Gate/` implements the `auth.<token>` subprotocol.
+It is included in the root `docker-compose.yml` as `websocket-to-broker` and
+`websocket-nginx-gate`; it verifies the certificate chain and token before
+routing to a broker backend. `ProxyWSS/` is a separate, simpler prototype and
+is not used by this gateway.
 
 ## Configuration and secrets
 
@@ -164,10 +166,10 @@ There are no environment-variable overrides apart from the unused
 - `npm run dev` deletes the socket before starting. If the process dies, the
   socket may remain stale until the next start.
 - The helper opens an interactive shell and mounts `$(pwd)`; run it from
-  `dashboard/SpaceService`.
+  `Dashboard/SpaceService`.
 - The nginx container needs `/watorvapor/ecdsa-cert/certbot/etc` to exist on the
   host, otherwise TLS fails to load.
 - `SpaceService` uses `-CAcreateserial`; the `client_cert` mount must be
   writable or signing fails.
-- `dashboard/www` is committed and served directly. Do not expect a build step
+- `Dashboard/www` is committed and served directly. Do not expect a build step
   to pick up changes elsewhere.
