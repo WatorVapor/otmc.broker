@@ -56,7 +56,7 @@
 3. **Fix broker session and protocol correctness**
    - Set `protocolVersion: 5` on the parser so standalone `AUTH` packets after connect parse correctly; fix `AUTH` error paths and socket closing.
    - Fix `ClientTopic.getSubscriptions()`: wildcard subscribers must not be missed when an exact subscription exists; overlapping wildcard patterns must not duplicate delivery; shorter literal subscriptions must not act as prefix matches.
-   - Remove module-level shared state in `ClientAcl` / `ClientTopic` / `ClientCollector`; use injectable per-process/per-session stores; complete disconnect cleanup and timer shutdown.
+   - Remove module-level shared state in `ClientAcl` / `ClientTopic` / `ClientCollector`; use injectable per-process/per-session stores; complete disconnect cleanup (endpoint refresh timer shutdown is handled by the Phase 3 graceful-shutdown item).
    - Clearly reject or downgrade features the whitepaper excludes (QoS 1/2, wills, retained messages) so half-implemented paths do not mislead clients.
 4. **Testing**
    - Add `node:test` unit and integration tests for embedded ACL parsing and fallback-on-invalid behavior, escalation rejection, three-layer chain binding, wildcard matching/deduplication, cross-Space rejection, single-use challenge consumption, and challenge time windows.

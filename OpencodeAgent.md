@@ -138,5 +138,20 @@ opencode run GitHub Actions 没有跑过 https://github.com/WatorVapor/otmc.brok
 ```
 
 ```bash
-opencode run 
+opencode run "
+xiugai yixia de wenti 
+- 挑战 nonce 一次性消费（之前被回退）
+- 时间窗在代码与所有文档/计划中统一（之前也被回退）
+- 真实临时 CA/证书链的端到端测试
+- 明确“无效 ACL 扩展是拒绝还是回退默认”的规范冲突并统一代码/计划
+"
+```
+
+```bash
+opencode run "
+jixu xiugai xiamian wenti 
+- Nodejs_Broker/test/README.md 末尾 “Known behaviour locked in by the tests” 仍然写着旧的 wildcard 缺陷描述，已经过时，建议同步更新。
+- P0 验收标准提到“阶段 2 所需的数据结构（如委托策略字段）已预留接口”，但当前代码中还没有明显的委托策略字段占位；如果严格按验收标准执行，可以补一个 schema 或字段注释。
+- P0 工作项写了“定时器收尾”，但 redis_config.mjs  里的 endpoint 刷新定时器尚未追踪或清理；不过计划中阶段 3 的“修复进程退出：清理 endpoint 刷新定时器”已明确把它列为阶段 3 工作，因此可以视为已划到后续阶段。
+"
 ```
