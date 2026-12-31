@@ -45,27 +45,27 @@
 
 1. **Read and enforce the Space certificate embedded ACL**
    - Parse the OID `1.3.6.1.4.1.99999.1.1` UTF-8 JSON from the Space certificate in the chain; validate `version`, `type`, `namespace`, `pub`, and `sub`.
-   - Expand `{T}` / `{I}` / `{L}` placeholders from the current connection's certificate chain; reject malformed extensions, extensions escaping the `{T}` namespace, or attempts to widen permissions.
+   - Expand `{T}` / `{I}` / `{L}` placeholders from the current connection's certificate chain. A missing, unreadable, malformed, unsupported, or out-of-namespace extension must not widen permissions or be accepted as-is: log the reason and fall back to the default ceiling ACL (matching the whitepaper and README).
    - Subscription uses the certificate's embedded `sub` rules; when absent, default to `{T}/#`. Publish remains bounded by the layer signature-challenge result; certificate `pub` rules may only narrow, never exceed, the layer ceiling.
    - Return `SUBACK 0x87` for unauthorized `SUBSCRIBE`; reject unauthorized `PUBLISH` according to MQTT 5; return the effective ACL in `CONNACK`.
    - Unify the extension schema with `SpaceService` / Dashboard templates and update documentation.
 2. **Strict three-layer binding and Space boundary**
    - Explicitly identify Top / Intermediate / Leaf certificates in the chain and verify their `Base58(SHA-256(SPKI_DER))` equals `T/I/L`, with Top issuing Intermediate and Intermediate issuing Leaf.
    - Validate that publish, subscribe, and local delivery topics stay within the current Space `{T}`; prohibit cross-Space delivery.
-   - Align the signature-challenge time window across code and docs/spec (code currently allows 5 minutes while `AGENTS.md` says 1 minute); preserve single-use nonce and `clientId` binding.
+   - Keep the signature-challenge time window unified at 5 minutes across code, docs, and spec, and preserve single-use nonce consumption plus `clientId` binding.
 3. **Fix broker session and protocol correctness**
    - Set `protocolVersion: 5` on the parser so standalone `AUTH` packets after connect parse correctly; fix `AUTH` error paths and socket closing.
    - Fix `ClientTopic.getSubscriptions()`: wildcard subscribers must not be missed when an exact subscription exists; overlapping wildcard patterns must not duplicate delivery; shorter literal subscriptions must not act as prefix matches.
    - Remove module-level shared state in `ClientAcl` / `ClientTopic` / `ClientCollector`; use injectable per-process/per-session stores; complete disconnect cleanup and timer shutdown.
    - Clearly reject or downgrade features the whitepaper excludes (QoS 1/2, wills, retained messages) so half-implemented paths do not mislead clients.
 4. **Testing**
-   - Add `node:test` unit and integration tests for embedded ACL parsing and escalation rejection, three-layer chain binding, wildcard matching/deduplication, cross-Space rejection, and challenge time windows.
-   - Use a generated temporary CA/certificate chain for E2E tests; do not depend on production certificates.
+   - Add `node:test` unit and integration tests for embedded ACL parsing and fallback-on-invalid behavior, escalation rejection, three-layer chain binding, wildcard matching/deduplication, cross-Space rejection, single-use challenge consumption, and challenge time windows.
+   - Use a generated temporary CA/certificate chain (real `openssl`) for E2E tests; do not depend on production certificates.
 
 **Acceptance criteria**
 
 - A Space certificate with a custom `sub` ACL can subscribe only within the allowed scope after connecting; without the extension, default `{T}/#` applies.
-- Escalating/malformed/cross-Space certificate extensions are rejected, and `PUBLISH` cannot exceed layer or certificate ACL limits.
+- Escalating/malformed/cross-Space certificate extensions never widen access: the broker falls back to the default ceiling ACL (same as a missing extension), and `PUBLISH` cannot exceed layer or certificate ACL limits.
 - Messages are neither lost nor duplicated when exact and wildcard subscriptions coexist; standalone `AUTH` packets are parsed correctly.
 - All new tests pass; interfaces needed by Phase 2 (e.g., delegation policy fields) are reserved.
 

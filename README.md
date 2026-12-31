@@ -225,7 +225,9 @@ authentication:
    that the signature verifies over the exact
    `JSON.stringify({challenge,timeStamp})` bytes. `keyAddress` is Base58 of
    SHA-256 over the signer certificate's SPKI DER. Only keys that actually
-   signed a challenge are treated as signers.
+   signed a challenge are treated as signers. The pending challenge is
+   single-use: it is consumed after each `AUTH` attempt (whether it succeeds or
+   fails), so a replayed response is rejected.
 
 `OutTest/client_mtls/index.js` and `follower.js` are the current reference/test
 clients. `index.js` hardcodes `mqtts://mqtt-edge.wator.xyz:8883` and reads

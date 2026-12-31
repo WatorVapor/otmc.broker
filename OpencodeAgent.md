@@ -136,3 +136,7 @@ opencode run QoS 1/2、retain、will 未做清晰拒绝/降级，修改这个问
 ```bash
 opencode run GitHub Actions 没有跑过 https://github.com/WatorVapor/otmc.broker/actions/runs/52644138561/job/162912992596
 ```
+
+```bash
+opencode run 
+```

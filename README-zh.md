@@ -174,7 +174,7 @@ TLS 客户端证书在 `HAProxy_Gate` 终止，但它们不是唯一的认证步
    ```
 
 4. Broker 将 `cert` 中的第一个 PEM 视为 leaf，使用配置的可信 root 和中间证书包以 root-first 方式重建链，要求存在受信任的自签名 root，验证有效期和每个链接，并要求最后一张证书就是传入的 leaf。
-5. 对每个 challenge，broker 检查 `challenge` 是否匹配该客户端待处理的 challenge、时间戳是否在当前时间 5 分钟内，以及签名是否针对精确的 `JSON.stringify({challenge,timeStamp})` 字节有效。`keyAddress` 是对签名者证书 SPKI DER 做 SHA-256 后的 Base58。只有实际签署了 challenge 的密钥才会被视为签名者。
+5. 对每个 challenge，broker 检查 `challenge` 是否匹配该客户端待处理的 challenge、时间戳是否在当前时间 5 分钟内，以及签名是否针对精确的 `JSON.stringify({challenge,timeStamp})` 字节有效。`keyAddress` 是对签名者证书 SPKI DER 做 SHA-256 后的 Base58。只有实际签署了 challenge 的密钥才会被视为签名者。待处理 challenge 为一次性：每次 `AUTH` 尝试（无论成功或失败）后都会消费，因此重放响应会被拒绝。
 
 `OutTest/client_mtls/index.js` 和 `follower.js` 是当前的参考/测试客户端。`index.js` 硬编码 `mqtts://mqtt-edge.wator.xyz:8883`，并读取 `./server_cert/server-root.crt`、`./client_cert/client.space.chain.ca.crt` 和 `./client_cert/client-space-leaf.key`；`follower.js` 读取仓库中的 `client-follower-leaf.{crt,key}` 和 `server-root.crt`。使用 `OutTest/client_mtls/tc-lua_client_certs.bash` 在挂载主机证书目录的情况下运行它们。
 
