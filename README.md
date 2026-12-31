@@ -463,13 +463,18 @@ proxies `/api/v1/space/*` to it after stripping `/api/v1/space`.
 
 Broker process:
 
-- No retained messages, persistence, wills, or offline sessions. `UNSUBSCRIBE`
-  is supported and returns `UNSUBACK` reason codes `0x00` (success) or `0x11`
-  (no subscription existed).
-- Forwarded publishes always go out at QoS 0. QoS 2 is incomplete: `PUBREC` is
-  sent, but `PUBREL`/`PUBCOMP` are never handled.
-- `ClientSession` creates its parser without `protocolVersion: 5`, so a
-  standalone AUTH packet can be rejected by `mqtt-packet`; CONNECT still parses.
+- QoS 0 is the only delivery QoS. CONNACK advertises `maximumQoS: 0`; QoS 1/2
+  SUBSCRIBE requests are granted QoS 0, and QoS 1/2 PUBLISH packets are
+  forwarded at QoS 0 (with `PUBACK`/`PUBREC` and `PUBREL`/`PUBCOMP` completed
+  so clients do not hang).
+- Retained messages, wills, persistence, and offline sessions are not
+  supported. CONNACK advertises `retainAvailable: false`; a CONNECT carrying a
+  will is rejected, and a PUBLISH with the retain flag is not forwarded (QoS
+  1/2 receive a negative PUBACK/PUBREC with reason string `Retain is not
+  supported`, QoS 0 is dropped). `UNSUBSCRIBE` returns `UNSUBACK` reason codes
+  `0x00` (success) or `0x11` (no subscription existed).
+- `ClientSession` creates its parser with `protocolVersion: 5`, so AUTH packets
+  parse correctly.
 - `ClientTopic.getSubscriptions()` returns only exact-topic subscribers when an
   exact subscription exists, so wildcard subscribers miss messages in that
   case. Overlapping wildcard patterns can deliver duplicates, and a shorter
