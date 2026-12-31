@@ -39,6 +39,8 @@
 
 ### Phase 1 (Month 1, highest priority): Certificate-Embedded ACL and Three-Layer Identity Enforcement
 
+> **P0 fixed date: 2026-12-31**
+
 **Goal**: make the broker conform fully to the whitepaper's Space certificate, three-layer identity, and ACL model, closing the security/correctness gaps caused by "extension written but never read" and broken subscription matching.
 
 **Work items**
