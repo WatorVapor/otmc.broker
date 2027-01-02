@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { after, beforeEach, mock, test } from 'node:test';
 
 // ---------------------------------------------------------------------------
@@ -22,6 +23,7 @@ const certificateState = {
     aclExtensionError: null,
     spaceBinding: undefined,
     checkPendingChallenge: false,
+    intermediatePublicKey: null,
 };
 
 class FakeClientCertificate {
@@ -76,6 +78,10 @@ class FakeClientCertificate {
             verified: true,
         };
     }
+
+    getIntermediatePublicKey() {
+        return certificateState.intermediatePublicKey;
+    }
 }
 
 mock.module('../client_certificate_.mjs', {
@@ -88,8 +94,25 @@ const { ClientCollector } = await import('../client_collect.mjs');
 const { ClientAcl } = await import('../client_acl.mjs');
 const { ClientTopic } = await import('../client_topics.mjs');
 const { defaultBrokerState } = await import('../broker_state.mjs');
+const { brokerPubSub } = await import('../broker_pubsub.mjs');
+const {
+    DELEGATION_TOKEN_VERSION,
+    DELEGATION_TOKEN_PURPOSE,
+    signDelegationToken,
+} = await import('../delegation_token.mjs');
 
-after(() => mock.restoreAll());
+const originalBrokerNodeId = brokerPubSub.nodeId;
+const TEST_BROKER_ID = 'test-broker-node-id';
+const interKeyPair = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+const interPublicKey = interKeyPair.publicKey;
+const interPrivateKey = interKeyPair.privateKey;
+const attackerKeyPair = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+const leafKeyPair = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+
+after(() => {
+    brokerPubSub.setNodeId(originalBrokerNodeId);
+    mock.restoreAll();
+});
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -175,6 +198,8 @@ beforeEach(() => {
     certificateState.aclExtensionError = null;
     certificateState.spaceBinding = undefined;
     certificateState.checkPendingChallenge = false;
+    certificateState.intermediatePublicKey = interPublicKey;
+    brokerPubSub.setNodeId(TEST_BROKER_ID);
     logs.length = 0;
     errorLogs.length = 0;
 });
@@ -547,239 +572,503 @@ test('AUTH consumes the challenge nonce and rejects a replay', () => {
 });
 
 
-test('AUTH 0x19 re-authentication refreshes permissions with a valid delegation token', () => {
+// ---------------------------------------------------------------------------
+// AUTH 0x19 delegation tokens (whitepaper v1, Intermediate-signed)
+// ---------------------------------------------------------------------------
+
+const DEFAULT_T = 'hash-2';
+const DEFAULT_I = 'hash-3';
+const DEFAULT_L = 'hash-4';
+
+function setupDelegationSession({
+    delegationAllowed = true,
+    delegationScope = '{T}/{I}/#',
+    maxTtlSeconds = 300,
+    certPub = ['{T}/#'],
+    certSub = ['{T}/#'],
+    verified,
+    clientId = 'client-1',
+} = {}) {
     const socket = createSocket();
-    socket.clientId = 'client-1';
     const session = new ClientSession(socket);
-    const T = 'hash-2';
-    const I = 'hash-3';
-    const L = 'hash-4';
-    certificateState.verified = new Set([T, I, L]);
+    certificateState.verified = verified || new Set([DEFAULT_T, DEFAULT_I, DEFAULT_L]);
     certificateState.aclExtensionJson = JSON.stringify({
         version: 1,
         type: 'ceiling',
         namespace: '{T}',
-        pub: [`{T}/#`],
-        sub: [`{T}/#`],
-        delegation: { allowed: true, scope: `{T}/{I}/#`, maxTtlSeconds: 300 }
+        pub: certPub,
+        sub: certSub,
+        delegation: { allowed: delegationAllowed, scope: delegationScope, maxTtlSeconds },
     });
-
+    connect(session, { clientId });
+    socket.writes.length = 0;
     const connack = authenticate(session, socket);
     assert.equal(connack.reasonCode, REASON_SUCCESS);
+    return { session, socket, T: DEFAULT_T, I: DEFAULT_I, L: DEFAULT_L };
+}
 
-    const nowSec = Math.floor(Date.now() / 1000);
-    const token = {
-        space: T,
-        exp: nowSec + 120,
-        pub: [`${T}/${I}/${L}/cmd/#`],
-        sub: [`${T}/${I}/status/#`],
-    };
-
+function requestReauthNonce(session, socket) {
+    socket.writes.length = 0;
     session.handlePacket(socket, {
         cmd: 'auth',
         reasonCode: 0x19,
         properties: {
             authenticationMethod: 'certchain',
-            authenticationData: JSON.stringify({ delegationToken: token }),
+            authenticationData: JSON.stringify({ requestChallenge: true }),
         },
     });
-
-    const authResp = onlyPacket(socket);
-    assert.equal(authResp.cmd, 'auth');
-    assert.equal(authResp.reasonCode, REASON_SUCCESS);
-    const acl = JSON.parse(authResp.properties.userProperties.acl);
-    assert.ok(acl.some((e) => e.topic === `${T}/${I}/status/#` && e.action === 'read'));
-    assert.ok(acl.some((e) => e.topic === `${T}/${I}/${L}/cmd/#` && e.action === 'write'));
-    assert.equal(acl.some((e) => e.topic === `${T}/#`), false);
+    const pkt = onlyPacket(socket);
     socket.writes.length = 0;
+    assert.equal(pkt.cmd, 'auth');
+    assert.equal(pkt.reasonCode, REASON_CONTINUE_AUTH);
+    assert.equal(pkt.properties.authenticationMethod, 'certchain');
+    assert.equal(pkt.properties.userProperties.audience, brokerPubSub.nodeId);
+    assert.equal(socket.ended, false);
+    return pkt.properties.authenticationData.toString();
+}
 
-    // narrowed publish allowed
-    session.handlePacket(socket, {
-        cmd: 'publish',
-        topic: `${T}/${I}/${L}/cmd/go`,
-        payload: Buffer.from('ok'),
-        qos: 1,
-        messageId: 101,
-    });
-    assert.equal(onlyPacket(socket).reasonCode, REASON_SUCCESS);
-    socket.writes.length = 0;
-
-    // publish outside delegated scope denied
-    session.handlePacket(socket, {
-        cmd: 'publish',
-        topic: `${T}/${I}/${L}/other`,
-        payload: Buffer.from('no'),
-        qos: 1,
-        messageId: 102,
-    });
-    assert.equal(onlyPacket(socket).reasonCode, REASON_NOT_AUTHORIZED);
-    socket.writes.length = 0;
-
-    // subscribe narrowed
-    session.handlePacket(socket, {
-        cmd: 'subscribe',
-        messageId: 103,
-        subscriptions: [
-            { topic: `${T}/${I}/status/+`, qos: 0 },
-            { topic: `${T}/other/#`, qos: 0 },
-        ],
-    });
-    const suback = onlyPacket(socket);
-    assert.deepEqual(suback.granted, [0, REASON_NOT_AUTHORIZED]);
-});
-
-test('AUTH 0x19 delegation refresh rejects missing/invalid/expired tokens', () => {
-    const mk = () => {
-        const socket = createSocket();
-        socket.clientId = 'client-1';
-        const session = new ClientSession(socket);
-        const T = 'hash-2';
-        const I = 'hash-3';
-        const L = 'hash-4';
-        certificateState.verified = new Set([T, I, L]);
-        certificateState.aclExtensionJson = JSON.stringify({
-            version: 1,
-            type: 'ceiling',
-            namespace: '{T}',
-            pub: [`{T}/#`],
-            sub: [`{T}/#`],
-            delegation: { allowed: true, scope: `{T}/{I}/#`, maxTtlSeconds: 60 }
-        });
-        const connack = authenticate(session, socket);
-        assert.equal(connack.reasonCode, REASON_SUCCESS);
-        return { socket, session, T, I, L };
+function signTokenFor(session, socket, overrides = {}, signingKey = interPrivateKey) {
+    const policy = session.internal.access.get(socket.clientId);
+    const binding = policy.spaceBinding;
+    const clean = Object.fromEntries(Object.entries(overrides).filter(([, v]) => v !== undefined));
+    const nonce = clean.nonce !== undefined ? clean.nonce : requestReauthNonce(session, socket);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const fields = {
+        version: DELEGATION_TOKEN_VERSION,
+        audience: brokerPubSub.nodeId,
+        top: binding.T,
+        intermediate: binding.I,
+        subjectLeaf: binding.L,
+        clientId: socket.mqttClientId || socket.clientId,
+        scope: `${binding.T}/${binding.I}/#`,
+        issuedAt: nowSec,
+        expiresAt: nowSec + 60,
+        purpose: DELEGATION_TOKEN_PURPOSE,
+        ...clean,
+        nonce,
     };
+    return signDelegationToken(fields, signingKey);
+}
 
-    // missing token
-    {
-        const { socket, session } = mk();
-        session.handlePacket(socket, {
-            cmd: 'auth',
-            reasonCode: 0x19,
-            properties: { authenticationMethod: 'certchain', authenticationData: JSON.stringify({}) },
-        });
-        const resp = onlyPacket(socket);
-        assert.equal(resp.cmd, 'disconnect');
-        assert.equal(resp.reasonCode, REASON_NOT_AUTHORIZED);
-    }
-
-    // expired token
-    {
-        const { socket, session, T, I, L } = mk();
-        session.handlePacket(socket, {
-            cmd: 'auth',
-            reasonCode: 0x19,
-            properties: {
-                authenticationMethod: 'certchain',
-                authenticationData: JSON.stringify({ delegationToken: { space: T, exp: Math.floor(Date.now()/1000) - 10, pub: [`${T}/${I}/${L}/#`] } }),
-            },
-        });
-        const resp = onlyPacket(socket);
-        assert.equal(resp.cmd, 'disconnect');
-        assert.equal(resp.reasonCode, REASON_NOT_AUTHORIZED);
-    }
-
-    // ttl exceeds policy
-    {
-        const { socket, session, T, I, L } = mk();
-        session.handlePacket(socket, {
-            cmd: 'auth',
-            reasonCode: 0x19,
-            properties: {
-                authenticationMethod: 'certchain',
-                authenticationData: JSON.stringify({ delegationToken: { space: T, exp: Math.floor(Date.now()/1000) + 3600, pub: [`${T}/${I}/${L}/#`] } }),
-            },
-        });
-        const resp = onlyPacket(socket);
-        assert.equal(resp.cmd, 'disconnect');
-        assert.equal(resp.reasonCode, REASON_NOT_AUTHORIZED);
-    }
-
-    // outside cert ACL / namespace mismatch
-    {
-        const { socket, session, T } = mk();
-        session.handlePacket(socket, {
-            cmd: 'auth',
-            reasonCode: 0x19,
-            properties: {
-                authenticationMethod: 'certchain',
-                authenticationData: JSON.stringify({ delegationToken: { space: 'other-space', exp: Math.floor(Date.now()/1000) + 30, sub: ['other-space/#'] } }),
-            },
-        });
-        const resp = onlyPacket(socket);
-        assert.equal(resp.cmd, 'disconnect');
-        assert.equal(resp.reasonCode, REASON_NOT_AUTHORIZED);
-    }
-});
-
-test('delegation not allowed by certificate policy is rejected', () => {
-    const socket = createSocket();
-    socket.clientId = 'client-1';
-    const session = new ClientSession(socket);
-    const T = 'hash-2';
-    const I = 'hash-3';
-    const L = 'hash-4';
-    certificateState.verified = new Set([T, I, L]);
-    certificateState.aclExtensionJson = JSON.stringify({
-        version: 1,
-        type: 'ceiling',
-        namespace: '{T}',
-        pub: [`{T}/#`],
-        sub: [`{T}/#`],
-        delegation: { allowed: false }
-    });
-    authenticate(session, socket);
-
+function sendReauthPayload(session, socket, payloadObj) {
+    socket.writes.length = 0;
     session.handlePacket(socket, {
         cmd: 'auth',
         reasonCode: 0x19,
         properties: {
             authenticationMethod: 'certchain',
-            authenticationData: JSON.stringify({ delegationToken: { space: T, exp: Math.floor(Date.now()/1000) + 30, sub: [`${T}/#`] } }),
+            authenticationData: JSON.stringify(payloadObj),
         },
     });
     const resp = onlyPacket(socket);
+    socket.writes.length = 0;
+    return resp;
+}
+
+function sendDelegationAuth(session, socket, token) {
+    return sendReauthPayload(session, socket, { delegationToken: token });
+}
+
+function publishReason(session, socket, topicName) {
+    socket.writes.length = 0;
+    session.handlePacket(socket, {
+        cmd: 'publish', topic: topicName, payload: Buffer.from('x'), qos: 1, messageId: 7,
+    });
+    const resp = onlyPacket(socket);
+    socket.writes.length = 0;
+    return resp.reasonCode;
+}
+
+function assertRejectedAndDisconnected(session, socket, resp) {
     assert.equal(resp.cmd, 'disconnect');
     assert.equal(resp.reasonCode, REASON_NOT_AUTHORIZED);
+    assert.equal(socket.ended, true);
+    assert.equal(session.internal.collect.getChallenge(socket.clientId), undefined);
+}
+
+
+test('AUTH 0x19 elevates a Leaf-only session to {T}/{I}/# with a signed v1 token bound to MQTT clientId', () => {
+    const { session, socket, T, I, L } = setupDelegationSession({
+        clientId: 'mqtt-leaf-alpha',
+        verified: new Set([DEFAULT_L]), // Only Leaf key signed initial challenge.
+        certPub: ['{T}/{I}/{L}/#'],
+    });
+    assert.equal(socket.mqttClientId, 'mqtt-leaf-alpha');
+    assert.notEqual(socket.clientId, socket.mqttClientId);
+
+    // Baseline: Leaf-only session cannot publish to sibling Leaf topics yet.
+    assert.equal(publishReason(session, socket, `${T}/${I}/line1/status`), REASON_NOT_AUTHORIZED);
+    assert.equal(publishReason(session, socket, `${T}/${I}/${L}/own`), REASON_SUCCESS);
+
+    // Token uses the real MQTT clientId (not internal *_broker_* id) + fresh nonce.
+    const token = signTokenFor(session, socket, { scope: `${T}/${I}/#` });
+    assert.equal(token.clientId, 'mqtt-leaf-alpha');
+    assert.equal(token.version, DELEGATION_TOKEN_VERSION);
+    assert.equal(token.purpose, DELEGATION_TOKEN_PURPOSE);
+    const resp = sendDelegationAuth(session, socket, token);
+    assert.equal(resp.cmd, 'auth');
+    assert.equal(resp.reasonCode, REASON_SUCCESS);
+    assert.equal(socket.ended, false);
+    assert.equal(resp.properties.userProperties.aclSource, 'delegation');
+    const acl = JSON.parse(resp.properties.userProperties.acl);
+    assert.ok(acl.some((e) => e.topic === `${T}/${I}/#` && (e.action === 'write' || e.action === 'all')));
+    assert.ok(!acl.some((e) => e.topic === `${T}/#` && (e.action === 'write' || e.action === 'all')));
+
+    // Elevated publish inside {T}/{I}/#, still bounded by {T}/{I}/# and {T}.
+    assert.equal(publishReason(session, socket, `${T}/${I}/line1/status`), REASON_SUCCESS);
+    assert.equal(publishReason(session, socket, `${T}/${I}/${L}/own`), REASON_SUCCESS);
+    assert.equal(publishReason(session, socket, `${T}/top-only`), REASON_NOT_AUTHORIZED);
+    assert.equal(publishReason(session, socket, `${T}/other-intermediate/x`), REASON_NOT_AUTHORIZED);
+    assert.equal(publishReason(session, socket, `other-space/${I}/x`), REASON_NOT_AUTHORIZED);
+
+    // Base subscription ACL is preserved by delegation.
+    socket.writes.length = 0;
+    session.handlePacket(socket, {
+        cmd: 'subscribe',
+        messageId: 50,
+        subscriptions: [{ topic: `${T}/telemetry`, qos: 0 }, { topic: 'other-space/#', qos: 0 }],
+    });
+    assert.deepEqual(onlyPacket(socket).granted, [REASON_SUCCESS, REASON_NOT_AUTHORIZED]);
+    socket.writes.length = 0;
+
+    // Narrow then widen again on the same connection with fresh nonces.
+    const narrow = sendDelegationAuth(session, socket, signTokenFor(session, socket, {
+        scope: `${T}/${I}/line1/#`,
+    }));
+    assert.equal(narrow.reasonCode, REASON_SUCCESS);
+    assert.equal(publishReason(session, socket, `${T}/${I}/line1/a`), REASON_SUCCESS);
+    assert.equal(publishReason(session, socket, `${T}/${I}/line2/a`), REASON_NOT_AUTHORIZED);
+
+    const widenAgain = sendDelegationAuth(session, socket, signTokenFor(session, socket, {
+        scope: `${T}/${I}/#`,
+    }));
+    assert.equal(widenAgain.reasonCode, REASON_SUCCESS);
+    assert.equal(publishReason(session, socket, `${T}/${I}/line2/a`), REASON_SUCCESS);
+});
+
+test('AUTH 0x19 honors a narrower certificate delegation.scope policy', () => {
+    const okSession = setupDelegationSession({
+        delegationScope: '{T}/{I}/shared/#',
+        verified: new Set([DEFAULT_L]),
+        certPub: ['{T}/{I}/{L}/#'],
+    });
+    const { session, socket, T, I } = okSession;
+    const ok = sendDelegationAuth(session, socket, signTokenFor(session, socket, {
+        scope: `${T}/${I}/shared/#`,
+    }));
+    assert.equal(ok.reasonCode, REASON_SUCCESS);
+    assert.equal(publishReason(session, socket, `${T}/${I}/shared/a`), REASON_SUCCESS);
+    assert.equal(publishReason(session, socket, `${T}/${I}/line1/b`), REASON_NOT_AUTHORIZED);
+
+    // Valid Intermediate signature, but scope exceeds certificate delegation.scope.
+    const s2 = setupDelegationSession({
+        delegationScope: '{T}/{I}/shared/#',
+        verified: new Set([DEFAULT_L]),
+        certPub: ['{T}/{I}/{L}/#'],
+    });
+    const broad = sendDelegationAuth(s2.session, s2.socket, signTokenFor(s2.session, s2.socket, {
+        scope: `${s2.T}/${s2.I}/#`,
+    }));
+    assertRejectedAndDisconnected(s2.session, s2.socket, broad);
+});
+
+test('AUTH 0x19 rejects out-of-scope, malformed, or cross-space scopes even with a valid signature', () => {
+    const scopes = (T, I) => [
+        `${T}/#`,                    // Top-level scope (exceeds {T}/{I}/#)
+        `${T}/other-inter/x`,        // Sibling I subtree
+        'other-space/x/#',           // Cross Space
+        `${T}/${I}/#/nested`,        // Invalid # position
+        `${T}/${I}/bad+level`,       // Invalid + position
+        '',                          // Empty scope
+    ];
+    for (const scope of scopes(DEFAULT_T, DEFAULT_I)) {
+        const { session, socket } = setupDelegationSession();
+        const token = signTokenFor(session, socket, { scope });
+        const resp = sendDelegationAuth(session, socket, token);
+        assertRejectedAndDisconnected(session, socket, resp);
+    }
+});
+
+test('AUTH 0x19 only applies signed scope and never trusts unsigned pub/sub/exp fields', () => {
+    const { session, socket, T, I } = setupDelegationSession({
+        verified: new Set([DEFAULT_L]),
+        certPub: ['{T}/{I}/{L}/#'],
+        certSub: ['{T}/{I}/#'],
+    });
+    const nowSec = Math.floor(Date.now() / 1000);
+    const token = signTokenFor(session, socket, { scope: `${T}/${I}/narrow/#` });
+    // Attacker mutates unsigned siblings after Intermediate signed the token.
+    token.pub = [`${T}/#`];
+    token.publish = [`${T}/#`];
+    token.sub = [`${T}/#`];
+    token.exp = nowSec + 3600;
+    token.client_id = 'someone-else';
+
+    const resp = sendDelegationAuth(session, socket, token);
+    assert.equal(resp.cmd, 'auth');
+    assert.equal(resp.reasonCode, REASON_SUCCESS);
+    assert.equal(publishReason(session, socket, `${T}/${I}/narrow/a`), REASON_SUCCESS);
+    assert.equal(publishReason(session, socket, `${T}/wide`), REASON_NOT_AUTHORIZED);
+    assert.equal(publishReason(session, socket, `${T}/${I}/outside-narrow`), REASON_NOT_AUTHORIZED);
+
+    // Subscription ACL stays the certificate base sub ({T}/{I}/#), untouched by token.sub.
+    socket.writes.length = 0;
+    session.handlePacket(socket, {
+        cmd: 'subscribe',
+        messageId: 61,
+        subscriptions: [{ topic: `${T}/${I}/ok`, qos: 0 }, { topic: `${T}/denied`, qos: 0 }],
+    });
+    assert.deepEqual(onlyPacket(socket).granted, [REASON_SUCCESS, REASON_NOT_AUTHORIZED]);
+    socket.writes.length = 0;
+});
+
+test('AUTH 0x19 rejects missing, unsigned, forged, tampered, and Leaf-signed tokens', () => {
+    const runToken = (build) => {
+        const s = setupDelegationSession({ verified: new Set([DEFAULT_L]) });
+        const token = build(s.session, s.socket, s);
+        const resp = sendDelegationAuth(s.session, s.socket, token);
+        assertRejectedAndDisconnected(s.session, s.socket, resp);
+    };
+
+    // Missing token object
+    {
+        const { session, socket } = setupDelegationSession();
+        const resp = sendReauthPayload(session, socket, {});
+        assertRejectedAndDisconnected(session, socket, resp);
+    }
+    // Legacy unsigned JSON token (the pre-fix exploit)
+    runToken(({ T, I }) => ({
+        space: T,
+        exp: Math.floor(Date.now() / 1000) + 60,
+        pub: [`${T}/${I}/#`],
+        scope: `${T}/${I}/#`,
+    }));
+    // Garbage / missing signature
+    runToken((session, socket) => {
+        const t = signTokenFor(session, socket);
+        t.signature = 'AAAA';
+        return t;
+    });
+    runToken((session, socket) => {
+        const t = signTokenFor(session, socket);
+        delete t.signature;
+        return t;
+    });
+    // Signed with attacker key
+    runToken((session, socket) => signTokenFor(session, socket, {}, attackerKeyPair.privateKey));
+    // Leaf self-signing / Leaf re-delegation (Leaf key signs a delegation token)
+    runToken((session, socket) => signTokenFor(session, socket, {}, leafKeyPair.privateKey));
+    // Tampered scope after signing (narrow signed scope widened by holder)
+    runToken((session, socket, { T, I, L }) => {
+        const t = signTokenFor(session, socket, { scope: `${T}/${I}/${L}/cmd/#` });
+        t.scope = `${T}/${I}/#`;
+        return t;
+    });
+    // Disallowed / confusion algorithm labels
+    for (const alg of ['none', 'HS256', 'sha1']) {
+        runToken((session, socket) => {
+            const t = signTokenFor(session, socket);
+            t.algorithm = alg;
+            return t;
+        });
+    }
+    // Tampered expiresAt after signing
+    runToken((session, socket) => {
+        const t = signTokenFor(session, socket);
+        t.expiresAt = t.expiresAt + 10;
+        return t;
+    });
+});
+
+test('AUTH 0x19 rejects v1 binding mismatches even when signed by the real Intermediate key', () => {
+    const badOverrides = [
+        { audience: 'another-broker-node' },
+        { version: 'otmc-acl-delegation/v2' },
+        { version: 'forged/v9' },
+        { purpose: 'top_access' },
+        { clientId: 'another-mqtt-client' },
+        { clientId: '' },
+        { top: 'hash-other-top' },
+        { intermediate: 'hash-other-intermediate' },
+        { subjectLeaf: 'hash-other-leaf' },
+    ];
+    for (const overrides of badOverrides) {
+        const { session, socket } = setupDelegationSession();
+        // Signed with the genuine Intermediate private key: rejection must come
+        // from field/binding checks, not from signature failure.
+        const token = signTokenFor(session, socket, overrides, interPrivateKey);
+        const resp = sendDelegationAuth(session, socket, token);
+        assertRejectedAndDisconnected(session, socket, resp);
+    }
+
+    // Missing required signed fields (omitted before signing).
+    for (const omitField of ['clientId', 'nonce', 'issuedAt', 'expiresAt', 'scope', 'audience']) {
+        const { session, socket, T, I, L } = setupDelegationSession();
+        const nonce = omitField === 'nonce' ? 'no-pending-nonce' : requestReauthNonce(session, socket);
+        const nowSec = Math.floor(Date.now() / 1000);
+        const fields = {
+            version: DELEGATION_TOKEN_VERSION,
+            audience: brokerPubSub.nodeId,
+            top: T,
+            intermediate: I,
+            subjectLeaf: L,
+            clientId: socket.mqttClientId,
+            scope: `${T}/${I}/#`,
+            nonce,
+            issuedAt: nowSec,
+            expiresAt: nowSec + 60,
+            purpose: DELEGATION_TOKEN_PURPOSE,
+        };
+        delete fields[omitField];
+        const token = signDelegationToken(fields, interPrivateKey);
+        const resp = sendDelegationAuth(session, socket, token);
+        assertRejectedAndDisconnected(session, socket, resp);
+    }
+});
+
+test('AUTH 0x19 rejects expired, future-issued, inverted, and over-long token lifetimes', () => {
+    const cases = [
+        (now) => ({ issuedAt: now - 120, expiresAt: now - 10 }),        // Expired
+        (now) => ({ issuedAt: now, expiresAt: now }),                    // exp == iat
+        (now) => ({ issuedAt: now + 30, expiresAt: now + 10 }),          // exp < iat (exp still in future)
+        (now) => ({ issuedAt: now + 3600, expiresAt: now + 3660 }),      // Future issuedAt (1h ahead)
+        (now) => ({ issuedAt: now + 3600, expiresAt: now + 120 }),       // Future issuedAt with near exp
+        (now) => ({ issuedAt: now, expiresAt: now + 600 }),              // TTL exceeds maxTtlSeconds (60)
+        (now) => ({ issuedAt: String(now), expiresAt: now + 60 }),       // String timestamp not accepted in v1
+        (now) => ({ issuedAt: now * 1000, expiresAt: (now + 60) * 1000 }), // Millisecond timestamp not accepted
+    ];
+    for (const makeTimes of cases) {
+        const { session, socket } = setupDelegationSession({ maxTtlSeconds: 60 });
+        const nowSec = Math.floor(Date.now() / 1000);
+        const token = signTokenFor(session, socket, makeTimes(nowSec), interPrivateKey);
+        const resp = sendDelegationAuth(session, socket, token);
+        assertRejectedAndDisconnected(session, socket, resp);
+    }
+});
+
+test('AUTH 0x19 enforces single-use nonce (replay, wrong nonce, failed attempt consumption)', () => {
+    // 1) Successful use consumes nonce; replay on same connection is rejected.
+    {
+        const { session, socket } = setupDelegationSession();
+        const token = signTokenFor(session, socket);
+        const first = sendDelegationAuth(session, socket, token);
+        assert.equal(first.cmd, 'auth');
+        assert.equal(first.reasonCode, REASON_SUCCESS);
+        assert.equal(session.internal.collect.getChallenge(socket.clientId), undefined);
+
+        const replay = sendDelegationAuth(session, socket, token);
+        assertRejectedAndDisconnected(session, socket, replay);
+    }
+
+    // 2) Correctly signed token with a nonce that does not match Broker challenge.
+    {
+        const { session, socket } = setupDelegationSession();
+        requestReauthNonce(session, socket);
+        const token = signTokenFor(session, socket, { nonce: 'not-the-broker-challenge' });
+        const resp = sendDelegationAuth(session, socket, token);
+        assertRejectedAndDisconnected(session, socket, resp);
+    }
+
+    // 3) Token without ever requesting a challenge nonce.
+    {
+        const { session, socket } = setupDelegationSession();
+        const token = signTokenFor(session, socket, { nonce: 'never-issued-by-broker' });
+        const resp = sendDelegationAuth(session, socket, token);
+        assertRejectedAndDisconnected(session, socket, resp);
+    }
+
+    // 4) A failed forged attempt consumes/burns the pending nonce too.
+    {
+        const { session, socket } = setupDelegationSession();
+        const forged = signTokenFor(session, socket, {}, attackerKeyPair.privateKey);
+        assert.equal(session.internal.collect.getChallenge(socket.clientId), forged.nonce);
+        const resp = sendDelegationAuth(session, socket, forged);
+        assertRejectedAndDisconnected(session, socket, resp);
+    }
+
+    // 5) Requesting a new nonce replaces (invalidates) the previous nonce.
+    {
+        const { session, socket } = setupDelegationSession();
+        const firstNonce = requestReauthNonce(session, socket);
+        const secondNonce = requestReauthNonce(session, socket);
+        assert.notEqual(firstNonce, secondNonce);
+        assert.equal(session.internal.collect.getChallenge(socket.clientId), secondNonce);
+        const staleToken = signTokenFor(session, socket, { nonce: firstNonce });
+        const resp = sendDelegationAuth(session, socket, staleToken);
+        assertRejectedAndDisconnected(session, socket, resp);
+    }
+});
+
+test('AUTH 0x19 rejects cross-client token replay (different clientId or cloned clientId)', () => {
+    const a = setupDelegationSession({ clientId: 'client-A' });
+    const tokenA = signTokenFor(a.session, a.socket);
+
+    // Different clientId on another connection.
+    const b = setupDelegationSession({ clientId: 'client-B' });
+    requestReauthNonce(b.session, b.socket);
+    const respB = sendDelegationAuth(b.session, b.socket, tokenA);
+    assertRejectedAndDisconnected(b.session, b.socket, respB);
+    assert.equal(a.socket.ended, false);
+
+    // Cloned MQTT clientId on another connection (still different connection nonce).
+    const c = setupDelegationSession({ clientId: 'client-A' });
+    requestReauthNonce(c.session, c.socket);
+    const respC = sendDelegationAuth(c.session, c.socket, tokenA);
+    assertRejectedAndDisconnected(c.session, c.socket, respC);
+    assert.equal(a.socket.ended, false);
+
+    // A remains usable with a fresh nonce on its own connection.
+    const freshA = signTokenFor(a.session, a.socket);
+    const okA = sendDelegationAuth(a.session, a.socket, freshA);
+    assert.equal(okA.cmd, 'auth');
+    assert.equal(okA.reasonCode, REASON_SUCCESS);
+});
+
+test('AUTH 0x19 delegation requires delegation.allowed policy and prior authentication', () => {
+    // Before initial auth: 0x19 (including challenge request) is rejected with CONNACK 0x87.
+    {
+        const socket = createSocket();
+        const session = new ClientSession(socket);
+        connect(session, { clientId: 'unauth-reauth' });
+        socket.writes.length = 0;
+        session.handlePacket(socket, {
+            cmd: 'auth',
+            reasonCode: 0x19,
+            properties: {
+                authenticationMethod: 'certchain',
+                authenticationData: JSON.stringify({ requestChallenge: true }),
+            },
+        });
+        const resp = onlyPacket(socket);
+        assert.equal(resp.cmd, 'connack');
+        assert.equal(resp.reasonCode, REASON_NOT_AUTHORIZED);
+        assert.equal(socket.ended, true);
+    }
+
+    // Certificate policy disables delegation: even a valid Intermediate signature fails.
+    {
+        const { session, socket } = setupDelegationSession({ delegationAllowed: false });
+        const token = signTokenFor(session, socket);
+        const resp = sendDelegationAuth(session, socket, token);
+        assertRejectedAndDisconnected(session, socket, resp);
+    }
 });
 
 test('expired delegated access is reclaimed on publish/subscribe', () => {
-    const socket = createSocket();
-    socket.clientId = 'client-1';
-    const session = new ClientSession(socket);
-    const T = 'hash-2';
-    const I = 'hash-3';
-    const L = 'hash-4';
-    certificateState.verified = new Set([T, I, L]);
-    certificateState.aclExtensionJson = JSON.stringify({
-        version: 1,
-        type: 'ceiling',
-        namespace: '{T}',
-        pub: [`{T}/#`],
-        sub: [`{T}/#`],
-        delegation: { allowed: true, scope: `{T}/{I}/#`, maxTtlSeconds: 300 }
-    });
-    authenticate(session, socket);
-
-    session.handlePacket(socket, {
-        cmd: 'auth',
-        reasonCode: 0x19,
-        properties: {
-            authenticationMethod: 'certchain',
-            authenticationData: JSON.stringify({ delegationToken: { space: T, exp: Math.floor(Date.now()/1000) + 5, pub: [`${T}/${I}/${L}/cmd/#`] } }),
-        },
-    });
-    assert.equal(onlyPacket(socket).reasonCode, REASON_SUCCESS);
-    socket.writes.length = 0;
+    const { session, socket, T, I } = setupDelegationSession({ maxTtlSeconds: 300 });
+    const token = signTokenFor(session, socket, { scope: `${T}/${I}/#` });
+    const authResp = sendDelegationAuth(session, socket, token);
+    assert.equal(authResp.reasonCode, REASON_SUCCESS);
 
     // Force expiry
     const policy = session.internal.access.get(socket.clientId);
-    policy.delegationToken.exp = Math.floor(Date.now()/1000) - 1;
+    policy.delegationToken.exp = Math.floor(Date.now() / 1000) - 1;
     session.internal.access.set(socket.clientId, policy);
 
+    socket.writes.length = 0;
     session.handlePacket(socket, {
         cmd: 'publish',
-        topic: `${T}/${I}/${L}/cmd/go`,
+        topic: `${T}/${I}/cmd/go`,
         payload: Buffer.from('late'),
         qos: 1,
         messageId: 201,
@@ -791,162 +1080,102 @@ test('expired delegated access is reclaimed on publish/subscribe', () => {
     assert.equal(session.internal.acl.getAcl(socket.clientId), undefined);
 });
 
-function setupLeafOnlyDelegationSession({ delegationScope = '{T}/{I}/#', certSub = ['{T}/#'] } = {}) {
+test('AUTH 0x19 delegation round-trip works over real mqtt-packet wire bytes', () => {
     const socket = createSocket();
     const session = new ClientSession(socket);
-    const T = 'hash-2';
-    const I = 'hash-3';
-    const L = 'hash-4';
-    // Only the Leaf key signed the challenge: initial layer pub is {T}/{I}/{L}/#.
+    const T = DEFAULT_T;
+    const I = DEFAULT_I;
+    const L = DEFAULT_L;
     certificateState.verified = new Set([L]);
     certificateState.aclExtensionJson = JSON.stringify({
         version: 1,
         type: 'ceiling',
         namespace: '{T}',
         pub: ['{T}/{I}/{L}/#'],
-        sub: certSub,
-        delegation: { allowed: true, scope: delegationScope, maxTtlSeconds: 300 }
+        sub: ['{T}/#'],
+        delegation: { allowed: true, scope: '{T}/{I}/#', maxTtlSeconds: 300 },
     });
-    const connack = authenticate(session, socket);
-    assert.equal(connack.reasonCode, REASON_SUCCESS);
 
-    // Baseline sanity: Leaf-only session cannot publish outside {T}/{I}/{L}/# yet.
-    session.handlePacket(socket, {
-        cmd: 'publish', topic: `${T}/${I}/line1/status`, payload: Buffer.from('x'), qos: 1, messageId: 1,
+    const exchange = (packetObj) => {
+        socket.writes.length = 0;
+        session.parse(mqttPacket.generate(packetObj, { protocolVersion: 5 }));
+        const out = socket.writes.map((bytes) => parsePacket(bytes));
+        socket.writes.length = 0;
+        return out;
+    };
+
+    const [authChallenge] = exchange({
+        cmd: 'connect', protocolId: 'MQTT', protocolVersion: 5, clean: true, clientId: 'wire-leaf-1',
     });
-    assert.equal(onlyPacket(socket).reasonCode, REASON_NOT_AUTHORIZED);
-    socket.writes.length = 0;
-    return { session, socket, T, I, L };
-}
+    assert.equal(authChallenge.cmd, 'auth');
+    assert.equal(authChallenge.reasonCode, 0x18);
+    const initialChallenge = authChallenge.properties.authenticationData.toString();
+    const [connack] = exchange({
+        cmd: 'auth',
+        reasonCode: 0x18,
+        properties: {
+            authenticationMethod: 'certchain',
+            authenticationData: JSON.stringify(authData({
+                challenges: [{
+                    data: { challenge: initialChallenge, timeStamp: new Date().toISOString() },
+                    signature: 'c2lnbmF0dXJl',
+                    algorithm: 'SHA256',
+                    keyAddress: L,
+                }],
+            })),
+        },
+    });
+    assert.equal(connack.cmd, 'connack');
+    assert.equal(connack.reasonCode, 0x00);
 
-function sendDelegationAuth(session, socket, token) {
-    session.handlePacket(socket, {
+    // 1) Request re-auth nonce over wire.
+    const [reauthChallenge] = exchange({
         cmd: 'auth',
         reasonCode: 0x19,
         properties: {
             authenticationMethod: 'certchain',
-            authenticationData: JSON.stringify({ delegationToken: token }),
+            authenticationData: Buffer.from(JSON.stringify({ requestChallenge: true }), 'utf8'),
         },
     });
-    const resp = onlyPacket(socket);
-    socket.writes.length = 0;
-    return resp;
-}
+    assert.equal(reauthChallenge.cmd, 'auth');
+    assert.equal(reauthChallenge.reasonCode, 0x18);
+    const nonce = reauthChallenge.properties.authenticationData.toString();
+    const audience = reauthChallenge.properties.userProperties.audience;
+    assert.equal(audience, brokerPubSub.nodeId);
 
-function publishReason(session, socket, topic) {
-    session.handlePacket(socket, {
-        cmd: 'publish', topic, payload: Buffer.from('x'), qos: 1, messageId: 7,
-    });
-    const resp = onlyPacket(socket);
-    socket.writes.length = 0;
-    return resp.reasonCode;
-}
-
-test('AUTH 0x19 elevates a Leaf-only session to {T}/{I}/# temporary publish ACL', () => {
-    const { session, socket, T, I, L } = setupLeafOnlyDelegationSession();
+    // 2) Sign v1 token and submit over wire.
     const nowSec = Math.floor(Date.now() / 1000);
-
-    // Whitepaper `scope` string field (no pub array needed).
-    const resp = sendDelegationAuth(session, socket, {
-        space: T,
+    const token = signDelegationToken({
+        version: DELEGATION_TOKEN_VERSION,
+        audience,
+        top: T,
+        intermediate: I,
+        subjectLeaf: L,
+        clientId: 'wire-leaf-1',
         scope: `${T}/${I}/#`,
-        exp: nowSec + 120,
+        nonce,
+        issuedAt: nowSec,
+        expiresAt: nowSec + 60,
+        purpose: DELEGATION_TOKEN_PURPOSE,
+    }, interPrivateKey);
+
+    const [authOk] = exchange({
+        cmd: 'auth',
+        reasonCode: 0x19,
+        properties: {
+            authenticationMethod: 'certchain',
+            authenticationData: Buffer.from(JSON.stringify({ delegationToken: token }), 'utf8'),
+        },
     });
-    assert.equal(resp.cmd, 'auth');
-    assert.equal(resp.reasonCode, REASON_SUCCESS);
+    assert.equal(authOk.cmd, 'auth');
+    assert.equal(authOk.reasonCode, 0x00);
     assert.equal(socket.ended, false);
-    assert.equal(resp.properties.userProperties.aclSource, 'delegation');
-    const acl = JSON.parse(resp.properties.userProperties.acl);
-    assert.ok(acl.some((e) => e.topic === `${T}/${I}/#` && (e.action === 'write' || e.action === 'all')));
-    assert.ok(!acl.some((e) => e.topic === `${T}/#` && (e.action === 'write' || e.action === 'all')));
 
-    // Elevated: can publish anywhere under {T}/{I}/#, including sibling leaves.
-    assert.equal(publishReason(session, socket, `${T}/${I}/line1/status`), REASON_SUCCESS);
-    assert.equal(publishReason(session, socket, `${T}/${I}/${L}/own`), REASON_SUCCESS);
-    // Never above {T}/{I}/# or into another I subtree.
-    assert.equal(publishReason(session, socket, `${T}/top-only`), REASON_NOT_AUTHORIZED);
-    assert.equal(publishReason(session, socket, `${T}/other-intermediate/x`), REASON_NOT_AUTHORIZED);
-    assert.equal(publishReason(session, socket, `other-space/${I}/x`), REASON_NOT_AUTHORIZED);
-
-    // Omitting `sub` preserves base certificate subscription ACL (not wiped).
-    session.handlePacket(socket, {
-        cmd: 'subscribe',
-        messageId: 50,
-        subscriptions: [{ topic: `${T}/telemetry`, qos: 0 }, { topic: 'other-space/#', qos: 0 }],
+    const [puback] = exchange({
+        cmd: 'publish', topic: `${T}/${I}/sibling/topic`, payload: Buffer.from('hi'), qos: 1, messageId: 77,
     });
-    assert.deepEqual(onlyPacket(socket).granted, [REASON_SUCCESS, REASON_NOT_AUTHORIZED]);
-    socket.writes.length = 0;
-
-    // Subsequent 0x19 can narrow, then widen again within delegation scope.
-    const narrow = sendDelegationAuth(session, socket, {
-        scope: `${T}/${I}/line1/#`,
-        exp: nowSec + 120,
-    });
-    assert.equal(narrow.reasonCode, REASON_SUCCESS);
-    assert.equal(publishReason(session, socket, `${T}/${I}/line1/a`), REASON_SUCCESS);
-    assert.equal(publishReason(session, socket, `${T}/${I}/line2/a`), REASON_NOT_AUTHORIZED);
-
-    const widenAgain = sendDelegationAuth(session, socket, {
-        pub: [`${T}/${I}/#`],
-        exp: nowSec + 120,
-    });
-    assert.equal(widenAgain.reasonCode, REASON_SUCCESS);
-    assert.equal(publishReason(session, socket, `${T}/${I}/line2/a`), REASON_SUCCESS);
-});
-
-test('AUTH 0x19 honors a narrower certificate delegation.scope policy', () => {
-    const { session, socket, T, I } = setupLeafOnlyDelegationSession({
-        delegationScope: '{T}/{I}/shared/#',
-    });
-    const nowSec = Math.floor(Date.now() / 1000);
-
-    const ok = sendDelegationAuth(session, socket, {
-        scope: `${T}/${I}/shared/#`,
-        exp: nowSec + 120,
-    });
-    assert.equal(ok.reasonCode, REASON_SUCCESS);
-    assert.equal(publishReason(session, socket, `${T}/${I}/shared/a`), REASON_SUCCESS);
-    assert.equal(publishReason(session, socket, `${T}/${I}/line1/b`), REASON_NOT_AUTHORIZED);
-
-    // Requesting broader than delegation.scope must be rejected and disconnect.
-    const broad = sendDelegationAuth(session, socket, {
-        scope: `${T}/${I}/#`,
-        exp: nowSec + 120,
-    });
-    assert.equal(broad.cmd, 'disconnect');
-    assert.equal(broad.reasonCode, REASON_NOT_AUTHORIZED);
-    assert.equal(socket.ended, true);
-});
-
-test('AUTH 0x19 rejects out-of-scope, malformed, or cross-space publish scopes', () => {
-    const nowSec = Math.floor(Date.now() / 1000);
-    const badScopes = (T, I) => [
-        { scope: `${T}/#`, exp: nowSec + 60 },                       // Top-level scope
-        { scope: `${T}/other-inter/x`, exp: nowSec + 60 },            // Sibling I subtree
-        { scope: 'other-space/x/#', exp: nowSec + 60 },               // Cross Space
-        { scope: `${T}/${I}/#/${'nested'}`, exp: nowSec + 60 },       // Invalid # position
-        { scope: `${T}/${I}/bad+level`, exp: nowSec + 60 },           // Invalid + position
-    ];
-
-    for (const token of badScopes('hash-2', 'hash-3')) {
-        const { session, socket } = setupLeafOnlyDelegationSession();
-        const resp = sendDelegationAuth(session, socket, token);
-        assert.equal(resp.cmd, 'disconnect');
-        assert.equal(resp.reasonCode, REASON_NOT_AUTHORIZED);
-        assert.equal(socket.ended, true);
-    }
-
-    // Explicit sub outside certificate sub ceiling is also rejected.
-    {
-        const { session, socket, T } = setupLeafOnlyDelegationSession({ certSub: ['hash-2/hash-3/#'] });
-        const resp = sendDelegationAuth(session, socket, {
-            sub: [`${T}/#`],
-            exp: nowSec + 60,
-        });
-        assert.equal(resp.cmd, 'disconnect');
-        assert.equal(resp.reasonCode, REASON_NOT_AUTHORIZED);
-        assert.equal(socket.ended, true);
-    }
+    assert.equal(puback.cmd, 'puback');
+    assert.equal(puback.reasonCode, 0x00);
 });
 
 test('A failed AUTH attempt also consumes the pending challenge', () => {

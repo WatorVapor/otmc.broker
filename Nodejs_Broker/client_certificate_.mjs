@@ -32,6 +32,9 @@ class ClientCertificate {
   getSpaceBinding() {
     return this.internal.getSpaceBinding();
   }
+  getIntermediatePublicKey() {
+    return this.internal.getIntermediatePublicKey();
+  }
 }
 
 export { ClientCertificate };
@@ -346,6 +349,30 @@ class ClientCertificateInternal {
         leaf: { hash: L, subject: leaf.subject },
       },
     };
+  }
+
+  /**
+   * Public key (KeyObject) of the chain-verified Intermediate certificate for
+   * delegation token verification. Returns null unless chainValidated and the
+   * T/I/L binding hold, and recomputes H(pubI) to guarantee H(pubI) === I.
+   */
+  getIntermediatePublicKey() {
+    if (!this.chainValidated) {
+      return null;
+    }
+    const binding = this.getSpaceBinding();
+    if (!binding || !binding.I) {
+      return null;
+    }
+    const intermediateCert = this.fullChainMap[binding.I];
+    if (!intermediateCert || !intermediateCert.publicKey) {
+      return null;
+    }
+    if (publicKeyHashOfCert(intermediateCert) !== binding.I) {
+      console.error('getIntermediatePublicKey:SPKI hash mismatch with bound I');
+      return null;
+    }
+    return intermediateCert.publicKey;
   }
 
   getAclExtensionJson() {

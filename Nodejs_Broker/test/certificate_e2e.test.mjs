@@ -26,6 +26,12 @@ const mqttPacket = (await import('mqtt-packet')).default;
 const bs58 = (await import('bs58')).default;
 const { ClientSession } = await import('../client_session.mjs');
 const { defaultBrokerState } = await import('../broker_state.mjs');
+const { brokerPubSub } = await import('../broker_pubsub.mjs');
+const {
+    DELEGATION_TOKEN_VERSION,
+    DELEGATION_TOKEN_PURPOSE,
+    signDelegationToken,
+} = await import('../delegation_token.mjs');
 
 after(() => {
     mock.restoreAll();
@@ -389,6 +395,55 @@ test('real chain: 5-minute challenge time window is enforced', { skip }, () => {
     );
 });
 
+function requestReauthNonce(session, socket) {
+    socket.writes.length = 0;
+    session.handlePacket(socket, {
+        cmd: 'auth',
+        reasonCode: 0x19,
+        properties: {
+            authenticationMethod: 'certchain',
+            authenticationData: JSON.stringify({ requestChallenge: true }),
+        },
+    });
+    const pkt = lastPacket(socket);
+    assert.equal(pkt.cmd, 'auth');
+    assert.equal(pkt.reasonCode, 0x18);
+    assert.equal(pkt.properties.authenticationMethod, 'certchain');
+    assert.equal(pkt.properties.userProperties.audience, brokerPubSub.nodeId);
+    return {
+        nonce: pkt.properties.authenticationData.toString(),
+        audience: pkt.properties.userProperties.audience,
+    };
+}
+
+function signE2eToken(session, socket, chain, mqttClientId, overrides = {}, signingKey = chain.intermediate.keyPem) {
+    const clean = Object.fromEntries(Object.entries(overrides).filter(([, v]) => v !== undefined));
+    let nonce = clean.nonce;
+    let audience = brokerPubSub.nodeId;
+    if (nonce === undefined) {
+        const ch = requestReauthNonce(session, socket);
+        nonce = ch.nonce;
+        audience = ch.audience;
+    }
+    const nowSec = Math.floor(Date.now() / 1000);
+    const fields = {
+        version: DELEGATION_TOKEN_VERSION,
+        audience,
+        top: chain.T,
+        intermediate: chain.I,
+        subjectLeaf: chain.L,
+        clientId: mqttClientId,
+        scope: `${chain.T}/${chain.I}/#`,
+        nonce,
+        issuedAt: nowSec,
+        expiresAt: nowSec + 60,
+        purpose: DELEGATION_TOKEN_PURPOSE,
+        ...clean,
+        nonce,
+    };
+    return signDelegationToken(fields, signingKey);
+}
+
 function sendDelegationAuth(session, socket, token) {
     socket.writes.length = 0;
     session.handlePacket(socket, {
@@ -414,26 +469,29 @@ function publishQos1(session, socket, topic, messageId) {
     return lastPacket(socket);
 }
 
-test('real chain: Leaf-only session elevates to {T}/{I}/# via AUTH 0x19 delegation token', { skip }, () => {
-    configure(delegationChain);
-    const { session, socket, challenge } = connect('e2e-delegation-leaf');
-    // Only Leaf private key signs the challenge (no Intermediate private key).
-    const connack = sendAuth(session, socket, delegationChain, [
-        signedChallenge(delegationChain, challenge),
-    ]);
+function connectLeafOnly(chain, clientId) {
+    configure(chain);
+    const { session, socket, challenge } = connect(clientId);
+    const connack = sendAuth(session, socket, chain, [signedChallenge(chain, challenge)]);
+    assert.equal(connack.cmd, 'connack');
     assert.equal(connack.reasonCode, 0x00);
+    return { session, socket };
+}
 
+test('real chain: Leaf-only session elevates to {T}/{I}/# via Intermediate-signed AUTH 0x19 token', { skip }, () => {
+    const clientId = 'e2e-delegation-leaf';
+    const { session, socket } = connectLeafOnly(delegationChain, clientId);
     const { T, I, L } = delegationChain;
-    // Before delegation: only {T}/{I}/{L}/# is writable.
+
+    // Before delegation: only Leaf private key signed, so {T}/{I}/{L}/# only.
     assert.equal(publishQos1(session, socket, `${T}/${I}/line1/status`, 20).reasonCode, 0x87);
     assert.equal(publishQos1(session, socket, `${T}/${I}/${L}/boot`, 21).reasonCode, 0x00);
 
-    const nowSec = Math.floor(Date.now() / 1000);
-    const authResp = sendDelegationAuth(session, socket, {
-        space: T,
-        scope: `${T}/${I}/#`,
-        exp: nowSec + 120,
-    });
+    // Whitepaper v1 token signed locally by Intermediate private key.
+    const token = signE2eToken(session, socket, delegationChain, clientId, { scope: `${T}/${I}/#` });
+    assert.equal(token.clientId, clientId);
+    assert.notEqual(clientId, socket.clientId);
+    const authResp = sendDelegationAuth(session, socket, token);
     assert.equal(authResp.cmd, 'auth');
     assert.equal(authResp.reasonCode, 0x00);
     assert.equal(socket.ended, false);
@@ -444,11 +502,10 @@ test('real chain: Leaf-only session elevates to {T}/{I}/# via AUTH 0x19 delegati
     // Elevated temporary publish ACL allows sibling topics under {T}/{I}/#.
     assert.equal(publishQos1(session, socket, `${T}/${I}/line1/status`, 22).reasonCode, 0x00);
     assert.equal(publishQos1(session, socket, `${T}/${I}/line2/other`, 23).reasonCode, 0x00);
-    // Still cannot exceed {T}/{I}/# or cross Space boundaries.
     assert.equal(publishQos1(session, socket, `${T}/outside-i`, 24).reasonCode, 0x87);
     assert.equal(publishQos1(session, socket, 'other-space/topic', 25).reasonCode, 0x87);
 
-    // Base subscription ACL ({T}/#) is preserved when token omits sub.
+    // Base subscription ACL ({T}/#) is preserved when token only grants pub scope.
     socket.writes.length = 0;
     session.handlePacket(socket, {
         cmd: 'subscribe',
@@ -458,10 +515,9 @@ test('real chain: Leaf-only session elevates to {T}/{I}/# via AUTH 0x19 delegati
     assert.deepEqual(lastPacket(socket).granted, [0]);
 
     // Re-auth to a narrower scope on the same connection takes effect.
-    const narrowed = sendDelegationAuth(session, socket, {
+    const narrowed = sendDelegationAuth(session, socket, signE2eToken(session, socket, delegationChain, clientId, {
         scope: `${T}/${I}/${L}/cmd/#`,
-        exp: nowSec + 120,
-    });
+    }));
     assert.equal(narrowed.cmd, 'auth');
     assert.equal(narrowed.reasonCode, 0x00);
     assert.equal(publishQos1(session, socket, `${T}/${I}/line1/status`, 27).reasonCode, 0x87);
@@ -469,21 +525,13 @@ test('real chain: Leaf-only session elevates to {T}/{I}/# via AUTH 0x19 delegati
 });
 
 test('real chain: delegation scope respects certificate delegation.scope ceiling', { skip }, () => {
-    configure(narrowDelegationChain);
-    const nowSec = Math.floor(Date.now() / 1000);
-
     // Requesting broader than delegation.scope is rejected and disconnects.
     {
-        const { session, socket, challenge } = connect('e2e-delegation-too-broad');
-        const connack = sendAuth(session, socket, narrowDelegationChain, [
-            signedChallenge(narrowDelegationChain, challenge),
-        ]);
-        assert.equal(connack.reasonCode, 0x00);
+        const { session, socket } = connectLeafOnly(narrowDelegationChain, 'e2e-delegation-too-broad');
         const { T, I } = narrowDelegationChain;
-        const resp = sendDelegationAuth(session, socket, {
+        const resp = sendDelegationAuth(session, socket, signE2eToken(session, socket, narrowDelegationChain, 'e2e-delegation-too-broad', {
             scope: `${T}/${I}/#`,
-            exp: nowSec + 60,
-        });
+        }));
         assert.equal(resp.cmd, 'disconnect');
         assert.equal(resp.reasonCode, 0x87);
         assert.equal(socket.ended, true);
@@ -491,16 +539,11 @@ test('real chain: delegation scope respects certificate delegation.scope ceiling
 
     // Within delegation.scope (but wider than Leaf's {T}/{I}/{L}/#) succeeds.
     {
-        const { session, socket, challenge } = connect('e2e-delegation-in-policy');
-        const connack = sendAuth(session, socket, narrowDelegationChain, [
-            signedChallenge(narrowDelegationChain, challenge),
-        ]);
-        assert.equal(connack.reasonCode, 0x00);
+        const { session, socket } = connectLeafOnly(narrowDelegationChain, 'e2e-delegation-in-policy');
         const { T, I } = narrowDelegationChain;
-        const resp = sendDelegationAuth(session, socket, {
+        const resp = sendDelegationAuth(session, socket, signE2eToken(session, socket, narrowDelegationChain, 'e2e-delegation-in-policy', {
             scope: `${T}/${I}/shared/#`,
-            exp: nowSec + 60,
-        });
+        }));
         assert.equal(resp.cmd, 'auth');
         assert.equal(resp.reasonCode, 0x00);
         assert.equal(publishQos1(session, socket, `${T}/${I}/shared/a`, 30).reasonCode, 0x00);
@@ -509,19 +552,89 @@ test('real chain: delegation scope respects certificate delegation.scope ceiling
 
     // Never allow delegation to grant Top's {T}/# scope.
     {
-        const { session, socket, challenge } = connect('e2e-delegation-top-scope');
-        const connack = sendAuth(session, socket, narrowDelegationChain, [
-            signedChallenge(narrowDelegationChain, challenge),
-        ]);
-        assert.equal(connack.reasonCode, 0x00);
+        const { session, socket } = connectLeafOnly(narrowDelegationChain, 'e2e-delegation-top-scope');
         const { T } = narrowDelegationChain;
-        const resp = sendDelegationAuth(session, socket, {
-            pub: [`${T}/#`],
-            exp: nowSec + 60,
-        });
+        const resp = sendDelegationAuth(session, socket, signE2eToken(session, socket, narrowDelegationChain, 'e2e-delegation-top-scope', {
+            scope: `${T}/#`,
+        }));
         assert.equal(resp.cmd, 'disconnect');
         assert.equal(resp.reasonCode, 0x87);
         assert.equal(socket.ended, true);
+    }
+});
+
+test('real chain: forged, Leaf/Top-signed, tampered, and misbound tokens are rejected', { skip }, () => {
+    const clientId = 'e2e-sec-leaf';
+    const chain = delegationChain;
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    const cases = [
+        // 1) Legacy unsigned forged JSON token.
+        (cid) => ({ space: chain.T, exp: nowSec + 60, pub: [`${chain.T}/${chain.I}/#`] }),
+        // 2) Leaf self-sign / re-delegation with Leaf private key.
+        (cid, s) => signE2eToken(s.session, s.socket, chain, cid, {}, chain.leaf.keyPem),
+        // 3) Signed by Top key (not the chain's Intermediate I key) — one-hop I-only.
+        (cid, s) => signE2eToken(s.session, s.socket, chain, cid, {}, chain.top.keyPem),
+        // 4) Tampered scope after valid Intermediate signing.
+        (cid, s) => {
+            const t = signE2eToken(s.session, s.socket, chain, cid, { scope: `${chain.T}/${chain.I}/${chain.L}/#` });
+            t.scope = `${chain.T}/${chain.I}/#`;
+            return t;
+        },
+        // 5) Real Intermediate key but wrong audience / clientId / subjectLeaf / future iat.
+        (cid, s) => signE2eToken(s.session, s.socket, chain, cid, { audience: 'wrong-broker-id' }),
+        (cid, s) => signE2eToken(s.session, s.socket, chain, cid, { clientId: 'other-client' }),
+        (cid, s) => signE2eToken(s.session, s.socket, chain, cid, { subjectLeaf: 'other-leaf-hash' }),
+        (cid, s) => signE2eToken(s.session, s.socket, chain, cid, { issuedAt: nowSec + 3600, expiresAt: nowSec + 3660 }),
+        // 6) Nonce never requested from Broker (valid signature).
+        (cid, s) => signE2eToken(s.session, s.socket, chain, cid, { nonce: 'self-invented-nonce' }),
+    ];
+
+    for (let i = 0; i < cases.length; i++) {
+        const cid = `${clientId}-${i}`;
+        const { session, socket } = connectLeafOnly(chain, cid);
+        const token = cases[i](cid, { session, socket });
+        const resp = sendDelegationAuth(session, socket, token);
+        assert.equal(resp.cmd, 'disconnect', `case ${i}: ${JSON.stringify(resp.properties || {})}`);
+        assert.equal(resp.reasonCode, 0x87, `case ${i}`);
+        assert.equal(socket.ended, true, `case ${i}`);
+    }
+});
+
+test('real chain: delegation nonce is single-use and bound to its connection', { skip }, () => {
+    const chain = delegationChain;
+
+    // Successful use consumes nonce; same-connection replay is disconnected.
+    {
+        const { session, socket } = connectLeafOnly(chain, 'e2e-replay-A');
+        const token = signE2eToken(session, socket, chain, 'e2e-replay-A');
+        const ok = sendDelegationAuth(session, socket, token);
+        assert.equal(ok.cmd, 'auth');
+        assert.equal(ok.reasonCode, 0x00);
+
+        const replay = sendDelegationAuth(session, socket, token);
+        assert.equal(replay.cmd, 'disconnect');
+        assert.equal(replay.reasonCode, 0x87);
+        assert.equal(socket.ended, true);
+    }
+
+    // Cross-connection replay fails on attacker connection and does NOT burn victim's nonce.
+    {
+        const victim = connectLeafOnly(chain, 'e2e-victim');
+        const victimToken = signE2eToken(victim.session, victim.socket, chain, 'e2e-victim');
+
+        const attacker = connectLeafOnly(chain, 'e2e-attacker');
+        requestReauthNonce(attacker.session, attacker.socket); // attacker gets its own nonce
+        const crossResp = sendDelegationAuth(attacker.session, attacker.socket, victimToken);
+        assert.equal(crossResp.cmd, 'disconnect');
+        assert.equal(crossResp.reasonCode, 0x87);
+        assert.equal(attacker.socket.ended, true);
+
+        // Victim still uses its own unconsumed token successfully on its own socket.
+        const victimResp = sendDelegationAuth(victim.session, victim.socket, victimToken);
+        assert.equal(victimResp.cmd, 'auth');
+        assert.equal(victimResp.reasonCode, 0x00);
+        assert.equal(victim.socket.ended, false);
     }
 });
 

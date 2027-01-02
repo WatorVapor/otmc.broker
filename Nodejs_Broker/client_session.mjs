@@ -13,6 +13,12 @@ import {
   topicMatchesAny,
   intersectFilterLists
 } from './certificate_acl.mjs';
+import {
+  DELEGATION_TOKEN_VERSION,
+  DELEGATION_TOKEN_PURPOSE,
+  DELEGATION_CLOCK_SKEW_SECONDS,
+  verifyDelegationTokenSignature,
+} from './delegation_token.mjs';
 
 const MQTT_5_OPTION = {
   protocolVersion: 5
@@ -124,6 +130,7 @@ class ClientSessionInternal {
       return;
     }
     const fromClientId = packet.clientId || `client_${crypto.randomBytes(CLIENT_ID_BYTE_LENGTH).toString('base64url')}`;
+    socket.mqttClientId = fromClientId;
     const clientIdBroker = `${fromClientId}_broker_${crypto.randomBytes(CLIENT_ID_BYTE_LENGTH).toString('base64url')}`;
     console.log('ClientSessionInternal:handleConnect:clientId=<', clientIdBroker, '>');
     socket.clientId = clientIdBroker;
@@ -306,6 +313,17 @@ class ClientSessionInternal {
       return;
     }
 
+    socket.authIntermediatePublicKey = null;
+    try {
+      if (typeof cltCert.getIntermediatePublicKey === 'function') {
+        socket.authIntermediatePublicKey = cltCert.getIntermediatePublicKey();
+      }
+    } catch (error) {
+      console.error('ClientSessionInternal:handleAuth:getIntermediatePublicKey failed:', error);
+      socket.authIntermediatePublicKey = null;
+    }
+    effective.policy.mqttClientId = socket.mqttClientId || socket.clientId;
+
     this.applyEffectiveAccess(socket, effective, { source: 'cert', reasonCode: packet.reasonCode });
   }
 
@@ -373,7 +391,12 @@ class ClientSessionInternal {
       reasonCode: MQTT_5_REASON_CODE_CONTINUE_AUTH,
       properties: {
         authenticationMethod: 'certchain',
-        authenticationData: challenge
+        authenticationData: challenge,
+        // Advertise this Broker's nodeId so clients can populate `audience`
+        // without guessing it. authenticationData stays the raw challenge.
+        userProperties: {
+          audience: brokerPubSub.nodeId,
+        },
       }
     };
     socket.write(mqttPacket.generate(responsePacketObj, MQTT_5_OPTION));
@@ -415,12 +438,30 @@ class ClientSessionInternal {
   }
 
   handleDelegationRefresh(socket, packet, authDataJson) {
+    if (!socket.authenticated) {
+      console.log('ClientSessionInternal:handleDelegationRefresh:not authenticated');
+      this.failAuth(socket, packet, MQTT_5_REASON_CODE_NOT_AUTHORIZED, 'Re-authentication not allowed');
+      return;
+    }
     const policy = this.access.get(socket.clientId);
     if (!policy) {
       console.log('ClientSessionInternal:handleDelegationRefresh:no existing policy');
       this.failAuth(socket, packet, MQTT_5_REASON_CODE_NOT_AUTHORIZED, 'No active session policy');
       return;
     }
+
+    // Client-initiated nonce request for re-authentication. Broker never
+    // initiates re-auth; it answers a client's AUTH 0x19 with AUTH 0x18
+    // Continue authentication carrying a fresh, single-use challenge nonce.
+    if (
+      authDataJson &&
+      typeof authDataJson === 'object' &&
+      (authDataJson.requestChallenge === true || authDataJson.request_challenge === true)
+    ) {
+      this.sendContinueAuthChallenge(socket, 'reauth');
+      return;
+    }
+
     if (!policy.delegation || policy.delegation.allowed !== true) {
       console.log('ClientSessionInternal:handleDelegationRefresh:delegation not allowed by certificate policy');
       this.failAuth(socket, packet, MQTT_5_REASON_CODE_NOT_AUTHORIZED, 'Delegation not allowed');
@@ -433,28 +474,31 @@ class ClientSessionInternal {
       return;
     }
 
-    let parsed;
-    try {
-      parsed = this.parseAndValidateDelegationToken(token, policy, socket);
-    } catch (error) {
-      console.error('ClientSessionInternal:handleDelegationRefresh:invalid token:', error.message);
-      this.failAuth(socket, packet, MQTT_5_REASON_CODE_NOT_AUTHORIZED, error.message || 'Invalid delegation token');
-      return;
-    }
-
+    const pendingNonce = this.collect.getChallenge(socket.clientId);
     let effective;
     try {
+      const parsed = this.parseAndValidateDelegationToken(token, policy, socket);
       effective = buildEffectiveAclConfigFromPolicy(policy, parsed, policy.spaceBinding || socket.authSpaceBinding);
     } catch (error) {
-      console.error('ClientSessionInternal:handleDelegationRefresh:failed to apply delegation:', error);
-      this.failAuth(socket, packet, MQTT_5_REASON_CODE_NOT_AUTHORIZED, 'Delegation rejected');
+      console.error('ClientSessionInternal:handleDelegationRefresh:invalid delegation:', error.message);
+      this.failAuth(socket, packet, MQTT_5_REASON_CODE_NOT_AUTHORIZED, error.message || 'Delegation rejected');
       return;
+    } finally {
+      // Single-use nonce: consume the pending challenge on every token
+      // submission attempt (success or failure) so neither a captured token
+      // nor a forged attempt can reuse the same nonce.
+      if (pendingNonce !== undefined) {
+        this.collect.consumeChallenge(socket.clientId, pendingNonce);
+      }
     }
 
     this.applyEffectiveAccess(socket, effective, { source: 'delegation', reasonCode: packet.reasonCode });
   }
 
   extractDelegationToken(authDataJson) {
+    if (!authDataJson || typeof authDataJson !== 'object' || Array.isArray(authDataJson)) {
+      return null;
+    }
     const candidates = [
       authDataJson.delegationToken,
       authDataJson.delegation_token,
@@ -467,21 +511,17 @@ class ClientSessionInternal {
       if (typeof value === 'string' && value.trim().length > 0) {
         return value.trim();
       }
-      if (value && typeof value === 'object') {
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
         // Allow embedding the token object directly.
         return JSON.stringify(value);
       }
     }
 
-    // Fallback: the AUTH payload itself may be the delegation token.
-    const looksLikeToken = (
-      authDataJson &&
-      typeof authDataJson === 'object' &&
-      (authDataJson.exp !== undefined || authDataJson.ttlSeconds !== undefined || authDataJson.ttl_seconds !== undefined ||
-        authDataJson.pub !== undefined || authDataJson.publish !== undefined || authDataJson.subFilters !== undefined ||
-        authDataJson.subscribe !== undefined || authDataJson.subscriptions !== undefined)
-    );
-    if (looksLikeToken) {
+    // Fallback: the AUTH payload itself is the v1 delegation token object.
+    if (
+      authDataJson.version === DELEGATION_TOKEN_VERSION ||
+      (authDataJson.signature !== undefined && authDataJson.purpose !== undefined)
+    ) {
       return JSON.stringify(authDataJson);
     }
     return null;
@@ -515,78 +555,95 @@ class ClientSessionInternal {
       throw new Error('Delegation token must be a JSON object');
     }
 
+    // All authorization inputs below are read exclusively from signed v1 fields
+    // (never unsigned aliases like exp/pub/sub/space/client_id).
+    if (parsed.version !== DELEGATION_TOKEN_VERSION) {
+      throw new Error('Unsupported delegation token version');
+    }
+    if (parsed.purpose !== DELEGATION_TOKEN_PURPOSE) {
+      throw new Error('Invalid delegation token purpose');
+    }
+    if (typeof parsed.audience !== 'string' || parsed.audience.length === 0 || parsed.audience !== brokerPubSub.nodeId) {
+      throw new Error('Delegation token audience mismatch');
+    }
+
+    const binding = policy.spaceBinding || socket.authSpaceBinding || resolveSpaceIdentity(policy);
+    if (!binding || !binding.T || !binding.I || !binding.L) {
+      throw new Error('Missing verified Space binding');
+    }
+    // Cryptographic identity binding: I is from this session's verified chain
+    // (Top -> Intermediate -> Leaf, H(pubI) === I, H(pubLeaf) === L).
+    if (typeof parsed.top !== 'string' || parsed.top !== binding.T) {
+      throw new Error('Delegation token top mismatch');
+    }
+    if (typeof parsed.intermediate !== 'string' || parsed.intermediate !== binding.I) {
+      throw new Error('Delegation token intermediate mismatch');
+    }
+    if (typeof parsed.subjectLeaf !== 'string' || parsed.subjectLeaf !== binding.L) {
+      throw new Error('Delegation token subjectLeaf mismatch');
+    }
+
+    const expectedClientId = socket.mqttClientId || policy.mqttClientId || socket.clientId;
+    if (typeof parsed.clientId !== 'string' || parsed.clientId.length === 0) {
+      throw new Error('Delegation token must include clientId');
+    }
+    if (parsed.clientId !== expectedClientId) {
+      throw new Error('Delegation token clientId mismatch');
+    }
+
     const nowSec = Math.floor(Date.now() / 1000);
-    const space = parsed.space || parsed.namespace || parsed.T || parsed.top;
-    if (space && space !== policy.namespace) {
-      throw new Error('Delegation token space mismatch');
+    if (!Number.isInteger(parsed.issuedAt) || !Number.isInteger(parsed.expiresAt)) {
+      throw new Error('Delegation token issuedAt and expiresAt must be integer epoch seconds');
     }
-
-    // Optional subject binding: if present, must match the current session.
-    // Do NOT use `sub` here because MQTT/JWT-style payloads may use `sub` for subscribe filters.
-    const subject = parsed.subject || parsed.clientId || parsed.client_id;
-    if (subject && subject !== socket.clientId) {
-      throw new Error('Delegation token subject mismatch');
+    const issuedAt = parsed.issuedAt;
+    const exp = parsed.expiresAt;
+    if (issuedAt <= 0 || exp <= 0) {
+      throw new Error('Delegation token must include positive issuedAt and expiresAt');
     }
-
-    const nbf = parseEpochSeconds(parsed.nbf ?? parsed.notBefore);
-    if (nbf !== null && nowSec < nbf) {
-      throw new Error('Delegation token not yet valid');
-    }
-
-    let exp = parseEpochSeconds(parsed.exp ?? parsed.expiresAt ?? parsed.expires_at);
-    const iat = parseEpochSeconds(parsed.iat ?? parsed.issuedAt ?? parsed.issued_at);
-    const rawTtl = parsed.ttlSeconds ?? parsed.ttl_seconds;
-    let ttlSeconds = null;
-
-    if (rawTtl !== undefined && rawTtl !== null) {
-      if (!Number.isInteger(rawTtl) || rawTtl <= 0) {
-        throw new Error('Delegation token ttlSeconds must be a positive integer');
-      }
-      ttlSeconds = rawTtl;
-      if (exp === null && iat !== null) {
-        exp = iat + rawTtl;
-      }
-      if (exp === null) {
-        // No absolute expiry provided; derive a bounded expiry from now.
-        exp = nowSec + rawTtl;
-      }
-    }
-
-    if (exp !== null && nowSec >= exp) {
+    if (nowSec >= exp) {
       throw new Error('Delegation token expired');
     }
-    if (exp !== null) {
-      ttlSeconds = exp - nowSec;
+    if (issuedAt > nowSec + DELEGATION_CLOCK_SKEW_SECONDS) {
+      throw new Error('Delegation token issuedAt is too far in the future');
+    }
+    if (exp <= issuedAt) {
+      throw new Error('Delegation token expiresAt must be after issuedAt');
     }
 
-    // Temporary ACL must be bounded.
+    // Temporary ACL lifetime must be bounded by certificate delegation policy.
     const maxTtl = (policy.delegation && Number.isInteger(policy.delegation.maxTtlSeconds))
       ? policy.delegation.maxTtlSeconds
       : DEFAULT_DELEGATION_MAX_TTL_SECONDS;
-    if (exp === null) {
-      throw new Error('Delegation token must include exp or ttlSeconds');
-    }
-    if (ttlSeconds !== null && ttlSeconds > maxTtl + 1) {
+    if (exp - issuedAt > maxTtl || exp - nowSec > maxTtl + DELEGATION_CLOCK_SKEW_SECONDS) {
       throw new Error('Delegation token TTL exceeds certificate policy');
     }
 
-    const rawPub = parsed.pub ?? parsed.publish ?? (parsed.acl && parsed.acl.pub) ?? parsed.scope;
-    const pub = normalizeFilterList(rawPub);
-    let subCandidate = parsed.subFilters ?? parsed.subscribe ?? parsed.subscriptions ?? parsed.subs ?? (parsed.acl && parsed.acl.sub);
-    if (subCandidate === undefined && parsed.sub !== undefined) {
-      // Disambiguate: JWT-style `sub` subject is a plain string; MQTT filter lists are arrays
-      // or strings that look like topic filters.
-      if (Array.isArray(parsed.sub) || (typeof parsed.sub === 'string' && /[\/#+]/.test(parsed.sub))) {
-        subCandidate = parsed.sub;
-      }
+    if (typeof parsed.scope !== 'string' || parsed.scope.trim().length === 0) {
+      throw new Error('Delegation token scope must be a non-empty string');
     }
-    const sub = normalizeFilterList(subCandidate);
+    const pub = [parsed.scope.trim()];
 
-    if (pub.length === 0 && sub.length === 0) {
-      throw new Error('Delegation token must include pub and/or sub filters');
+    // Intermediate signature over canonical v1 payload. Verifying with the
+    // chain-verified Intermediate public key (never a caller-supplied key)
+    // enforces H(pubI)==I and forbids Leaf self-signing / re-delegation.
+    const intermediatePublicKey = socket.authIntermediatePublicKey || policy.intermediatePublicKey || null;
+    if (!intermediatePublicKey) {
+      throw new Error('Intermediate public key unavailable for delegation verification');
+    }
+    if (!verifyDelegationTokenSignature(parsed, intermediatePublicKey, parsed.algorithm)) {
+      throw new Error('Delegation token signature verification failed');
     }
 
-    return { pub, sub, exp, nbf, iat, raw: parsed };
+    // Single-use Broker challenge nonce bound to this connection.
+    if (typeof parsed.nonce !== 'string' || parsed.nonce.length === 0) {
+      throw new Error('Delegation token must include nonce');
+    }
+    const pendingNonce = this.collect.getChallenge(socket.clientId);
+    if (!pendingNonce || parsed.nonce !== pendingNonce) {
+      throw new Error('Delegation nonce mismatch or already used');
+    }
+
+    return { pub, sub: [], exp, nbf: null, iat: issuedAt, raw: parsed };
   }
 
   handleSubscribe(socket, packet) {
@@ -999,7 +1056,6 @@ const buildEffectiveAclConfigFromPolicy = (basePolicy, delegation, spaceBinding)
     throw new Error('Delegation policy scope exceeds {T}/{I}/#');
   }
 
-  const requestedSub = Array.isArray(delegation.sub) ? delegation.sub : [];
   const requestedPub = Array.isArray(delegation.pub) ? delegation.pub : [];
 
   // Each requested filter must be wholly contained in the allowed ceiling;
@@ -1010,25 +1066,13 @@ const buildEffectiveAclConfigFromPolicy = (basePolicy, delegation, spaceBinding)
     }
   }
 
-  // Subscriptions keep their current ACL unless explicitly specified; explicit
-  // subscription rules must stay inside the certificate's base subscription ACL.
-  const baseSub = Array.isArray(basePolicy.baseSub) ? basePolicy.baseSub : (basePolicy.sub || []);
-  for (const filter of requestedSub) {
-    if (!isValidFilterInNamespace(filter, resolvedBinding.T) || !subscriptionAllowed(filter, baseSub)) {
-      throw new Error(`Delegation token sub filter exceeds certificate ACL: ${filter}`);
-    }
-  }
-
   const effectivePub = requestedPub.length > 0
     ? [...new Set(requestedPub)]
     : [...(basePolicy.pub || [])];
-  const effectiveSub = requestedSub.length > 0
-    ? [...new Set(requestedSub)]
-    : [...(basePolicy.sub || [])];
-
-  if (effectivePub.length === 0 && effectiveSub.length === 0) {
-    throw new Error('Delegation token must include pub/scope or sub filters');
-  }
+  // Delegation refreshes temporary PUB ACL only; subscription ACL always follows
+  // the certificate's base subscription ACL and can never be changed by a token.
+  const baseSub = Array.isArray(basePolicy.baseSub) ? basePolicy.baseSub : (basePolicy.sub || []);
+  const effectiveSub = [...baseSub];
 
   const policy = {
     ...basePolicy,
@@ -1070,45 +1114,6 @@ const aclConfigFromPolicy = (policy) => {
     addAction(pubTopic, 'write');
   }
   return Array.from(entries.values());
-};
-
-const parseEpochSeconds = (value) => {
-  if (value === undefined || value === null || value === '') {
-    return null;
-  }
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    // Accept seconds or milliseconds.
-    return value > 1e12 ? Math.floor(value / 1000) : Math.floor(value);
-  }
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    if (/^\d+$/.test(trimmed)) {
-      const n = Number(trimmed);
-      return n > 1e12 ? Math.floor(n / 1000) : Math.floor(n);
-    }
-    const parsed = Date.parse(trimmed);
-    if (!Number.isNaN(parsed)) {
-      return Math.floor(parsed / 1000);
-    }
-  }
-  return null;
-};
-
-const normalizeFilterList = (value) => {
-  if (value === undefined || value === null) {
-    return [];
-  }
-  const items = Array.isArray(value) ? value : [value];
-  const out = [];
-  for (const item of items) {
-    if (typeof item !== 'string') {
-      continue;
-    }
-    const trimmed = item.trim();
-    if (!trimmed) continue;
-    out.push(trimmed);
-  }
-  return out;
 };
 
 const matchTopic = (topic, aclTopic) => {
