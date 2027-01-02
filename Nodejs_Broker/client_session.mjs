@@ -11,7 +11,8 @@ import {
   filterInNamespace,
   subscriptionAllowed,
   topicMatchesAny,
-  intersectFilterLists
+  intersectFilterLists,
+  expandPlaceholders
 } from './certificate_acl.mjs';
 import {
   DELEGATION_TOKEN_VERSION,
@@ -189,6 +190,15 @@ class ClientSessionInternal {
     try {
       authDataJson = JSON.parse(authDataStr);
     } catch (error) {
+      // During re-authentication (AUTH 0x19 or AUTH on an authenticated session)
+      // the token may be carried directly as base64/base64url bytes in
+      // authenticationData rather than as a JSON text envelope. Pass the raw
+      // string to handleDelegationRefresh; invalid tokens are still rejected
+      // with DISCONNECT 0x87 there.
+      if (packet.reasonCode === MQTT_5_REASON_CODE_RE_AUTHENTICATE || socket.authenticated) {
+        this.handleDelegationRefresh(socket, packet, authDataStr);
+        return;
+      }
       console.log('ClientSessionInternal:handleAuth:invalid authData JSON:', error.message);
       this.failAuth(socket, packet, MQTT_5_REASON_CODE_NOT_AUTHORIZED, 'Invalid authentication data');
       return;
@@ -468,7 +478,9 @@ class ClientSessionInternal {
       return;
     }
 
-    const token = this.extractDelegationToken(authDataJson);
+    const token = typeof authDataJson === 'string'
+      ? (authDataJson.trim() || null)
+      : this.extractDelegationToken(authDataJson);
     if (!token) {
       this.failAuth(socket, packet, MQTT_5_REASON_CODE_NOT_AUTHORIZED, 'Missing delegation token');
       return;
@@ -499,11 +511,19 @@ class ClientSessionInternal {
     if (!authDataJson || typeof authDataJson !== 'object' || Array.isArray(authDataJson)) {
       return null;
     }
+    const nestedDelegation = authDataJson.delegation;
+    const nestedDelegationToken = (nestedDelegation &&
+      typeof nestedDelegation === 'object' &&
+      !Array.isArray(nestedDelegation) &&
+      (nestedDelegation.version !== undefined || nestedDelegation.signature !== undefined))
+      ? nestedDelegation
+      : undefined;
     const candidates = [
       authDataJson.delegationToken,
       authDataJson.delegation_token,
       authDataJson.token,
       authDataJson.delegation && authDataJson.delegation.token,
+      nestedDelegationToken,
       authDataJson.auth && authDataJson.auth.token,
       authDataJson.data && authDataJson.data.token,
     ];
@@ -592,13 +612,10 @@ class ClientSessionInternal {
     }
 
     const nowSec = Math.floor(Date.now() / 1000);
-    if (!Number.isInteger(parsed.issuedAt) || !Number.isInteger(parsed.expiresAt)) {
-      throw new Error('Delegation token issuedAt and expiresAt must be integer epoch seconds');
-    }
-    const issuedAt = parsed.issuedAt;
-    const exp = parsed.expiresAt;
-    if (issuedAt <= 0 || exp <= 0) {
-      throw new Error('Delegation token must include positive issuedAt and expiresAt');
+    const issuedAt = parseDelegationTimestamp(parsed.issuedAt);
+    const exp = parseDelegationTimestamp(parsed.expiresAt);
+    if (issuedAt === null || exp === null || issuedAt <= 0 || exp <= 0) {
+      throw new Error('Delegation token must include valid issuedAt and expiresAt timestamps');
     }
     if (nowSec >= exp) {
       throw new Error('Delegation token expired');
@@ -621,7 +638,15 @@ class ClientSessionInternal {
     if (typeof parsed.scope !== 'string' || parsed.scope.trim().length === 0) {
       throw new Error('Delegation token scope must be a non-empty string');
     }
-    const pub = [parsed.scope.trim()];
+    // Support both expanded topic filters and whitepaper {T}/{I}/{L} placeholders.
+    // Signature verification below still runs against the original parsed.scope.
+    let expandedScope;
+    try {
+      expandedScope = expandPlaceholders(parsed.scope.trim(), binding);
+    } catch {
+      throw new Error('Delegation token scope contains invalid placeholders');
+    }
+    const pub = [expandedScope];
 
     // Intermediate signature over canonical v1 payload. Verifying with the
     // chain-verified Intermediate public key (never a caller-supplied key)
@@ -1114,6 +1139,29 @@ const aclConfigFromPolicy = (policy) => {
     addAction(pubTopic, 'write');
   }
   return Array.from(entries.values());
+};
+
+const parseDelegationTimestamp = (value) => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    // Accept Unix seconds or Unix milliseconds (all values are signed).
+    return Math.floor(value > 1e11 ? value / 1000 : value);
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      if (Number.isSafeInteger(n)) {
+        return Math.floor(n > 1e11 ? n / 1000 : n);
+      }
+      return null;
+    }
+    // Also accept ISO 8601 timestamps (matching challenge `timeStamp` format).
+    const ms = Date.parse(trimmed);
+    if (!Number.isNaN(ms)) {
+      return Math.floor(ms / 1000);
+    }
+  }
+  return null;
 };
 
 const matchTopic = (topic, aclTopic) => {

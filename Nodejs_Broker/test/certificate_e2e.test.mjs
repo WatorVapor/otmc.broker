@@ -638,6 +638,46 @@ test('real chain: delegation nonce is single-use and bound to its connection', {
     }
 });
 
+test('real chain: exact whitepaper v1 token format (JSON.stringify claims, no algorithm) works end-to-end', { skip }, () => {
+    const clientId = 'e2e-wp-v1-leaf';
+    const { session, socket } = connectLeafOnly(delegationChain, clientId);
+    const { T, I, L } = delegationChain;
+
+    const nonceInfo = requestReauthNonce(session, socket);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const claims = {
+        version: 'otmc-acl-delegation/v1',
+        audience: nonceInfo.audience,
+        top: T,
+        intermediate: I,
+        subjectLeaf: L,
+        clientId,
+        scope: `${T}/${I}/#`,
+        nonce: nonceInfo.nonce,
+        issuedAt: nowSec,
+        expiresAt: nowSec + 120,
+        purpose: 'publish_delegation',
+    };
+    // Exact natural signing style from the whitepaper structure.
+    const signature = crypto.sign('sha256', Buffer.from(JSON.stringify(claims)), crypto.createPrivateKey(delegationChain.intermediate.keyPem)).toString('base64');
+    const token = { ...claims, signature };
+
+    const authResp = sendDelegationAuth(session, socket, token);
+    assert.equal(authResp.cmd, 'auth');
+    assert.equal(authResp.reasonCode, 0x00);
+    assert.equal(socket.ended, false);
+    assert.equal(publishQos1(session, socket, `${T}/${I}/line1/status`, 90).reasonCode, 0x00);
+    assert.equal(publishQos1(session, socket, `${T}/outside`, 91).reasonCode, 0x87);
+
+    // Literal whitepaper placeholder scope '{T}/{I}/#' also works on a fresh nonce.
+    const freshNonce = requestReauthNonce(session, socket);
+    const placeholderClaims = { ...claims, scope: '{T}/{I}/#', nonce: freshNonce.nonce };
+    const sig2 = crypto.sign('sha256', Buffer.from(JSON.stringify(placeholderClaims)), delegationChain.intermediate.keyPem).toString('base64');
+    const auth2 = sendDelegationAuth(session, socket, { ...placeholderClaims, signature: sig2 });
+    assert.equal(auth2.cmd, 'auth');
+    assert.equal(auth2.reasonCode, 0x00);
+});
+
 test('real chain: missing or invalid ACL extension falls back to default ceiling ACL', { skip }, () => {
     for (const [label, chain] of [
         ['invalid', invalidChain],

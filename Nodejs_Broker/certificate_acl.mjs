@@ -286,7 +286,7 @@ export function extractAclJsonFromCertificates(certs) {
 // Schema validation / placeholder expansion
 // ---------------------------------------------------------------------------
 
-function expandPlaceholders(value, hashes) {
+export function expandPlaceholders(value, hashes) {
   let out = String(value);
   for (const [token, key] of PLACEHOLDERS) {
     out = out.split(token).join(hashes[key]);

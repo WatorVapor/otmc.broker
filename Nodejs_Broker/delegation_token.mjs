@@ -3,15 +3,24 @@ import crypto from 'node:crypto';
 /**
  * Whitepaper v1 ACL delegation token (`Sign_intermediate(...)`).
  *
- * Signature input is the UTF-8 bytes of canonical JSON over the 11 signed fields
- * below, serialized with lexicographically sorted keys and no whitespace. Both
- * signer (Intermediate local tool) and verifier (Broker) build this exact byte
- * string from parsed field values, so JSON key order on the wire never matters.
+ * Signed fields are the 11 whitepaper fields below, in the exact order the
+ * whitepaper declares them:
+ *   version, audience, top, intermediate, subjectLeaf, clientId,
+ *   scope, nonce, issuedAt, expiresAt, purpose
  *
- * Every authorization-relevant input (`scope`, `top`, `intermediate`,
- * `subjectLeaf`, `clientId`, `audience`, `nonce`, `issuedAt`, `expiresAt`,
- * `version`, `purpose`) MUST be read from these signed fields — never from
- * unsigned sibling fields in the transport envelope.
+ * `canonicalDelegationPayload` serializes exactly these 11 fields with
+ * `JSON.stringify` in that declaration order (the natural result of building a
+ * `claims` object literal per the whitepaper and calling `JSON.stringify`).
+ *
+ * For interoperability, `verifyDelegationTokenSignature` accepts signatures
+ * over ANY of these deterministic serializations of the exact same 11 signed
+ * fields (never `signature`, never unsigned extra fields):
+ *   1. Whitepaper field declaration order (canonical / `signDelegationToken`)
+ *   2. Lexicographically sorted keys (JCS-style canonical JSON)
+ *   3. The key order in which the fields appeared in the received JSON token
+ *
+ * All authorization decisions on the Broker MUST still read values exclusively
+ * from these 11 signed fields.
  */
 export const DELEGATION_TOKEN_VERSION = 'otmc-acl-delegation/v1';
 export const DELEGATION_TOKEN_PURPOSE = 'publish_delegation';
@@ -23,36 +32,56 @@ export const DELEGATION_ALLOWED_ALGORITHMS = new Set(['sha256', 'sha384', 'sha51
 // Tolerance (seconds) for `issuedAt` slightly ahead of Broker wall clock.
 export const DELEGATION_CLOCK_SKEW_SECONDS = 60;
 
+// Whitepaper declaration order (`Sign_intermediate(...)` parameter order).
 export const DELEGATION_SIGNED_FIELDS = Object.freeze([
-  'audience',
-  'clientId',
-  'expiresAt',
-  'intermediate',
-  'issuedAt',
-  'nonce',
-  'purpose',
-  'scope',
-  'subjectLeaf',
-  'top',
   'version',
+  'audience',
+  'top',
+  'intermediate',
+  'subjectLeaf',
+  'clientId',
+  'scope',
+  'nonce',
+  'issuedAt',
+  'expiresAt',
+  'purpose',
 ]);
 
-/** Deterministic JSON string signed by the Intermediate private key. */
-export function canonicalDelegationPayload(fields) {
+const DELEGATION_SORTED_SIGNED_FIELDS = Object.freeze(
+  [...DELEGATION_SIGNED_FIELDS].sort(),
+);
+
+function pickSignedFields(fields, keys) {
   const payload = {};
-  for (const key of DELEGATION_SIGNED_FIELDS) {
+  for (const key of keys) {
     payload[key] = fields ? fields[key] : undefined;
   }
-  return JSON.stringify(payload);
+  return payload;
+}
+
+/** Canonical JSON string signed by the Intermediate private key (whitepaper order). */
+export function canonicalDelegationPayload(fields) {
+  return JSON.stringify(pickSignedFields(fields, DELEGATION_SIGNED_FIELDS));
+}
+
+/** All accepted deterministic byte-string serializations of the 11 signed fields. */
+export function delegationSigningPayloads(token) {
+  const candidates = [
+    canonicalDelegationPayload(token),
+    JSON.stringify(pickSignedFields(token, DELEGATION_SORTED_SIGNED_FIELDS)),
+    JSON.stringify(pickSignedFields(token, Object.keys(token || {}))),
+  ];
+  return [...new Set(candidates)].map((s) => Buffer.from(s, 'utf8'));
 }
 
 /** Returns canonical OpenSSL digest name (e.g. `SHA256`) or null if disallowed. */
 export function normalizeDelegationAlgorithm(algorithm) {
-  const raw = String(algorithm || DELEGATION_DEFAULT_ALGORITHM).trim();
-  if (!DELEGATION_ALLOWED_ALGORITHMS.has(raw.toLowerCase())) {
+  const raw = String(algorithm || DELEGATION_DEFAULT_ALGORITHM).trim().toLowerCase();
+  const compact = raw.replace(/[-_]/g, '');
+  if (!DELEGATION_ALLOWED_ALGORITHMS.has(compact)) {
     return null;
   }
-  return raw.toUpperCase();
+  return compact.toUpperCase();
 }
 
 /** Sign v1 fields with an Intermediate private key; returns token JSON object. */
@@ -63,10 +92,9 @@ export function signDelegationToken(fields, privateKey, algorithm = DELEGATION_D
   }
   const data = Buffer.from(canonicalDelegationPayload(fields), 'utf8');
   const signature = crypto.sign(alg, data, privateKey).toString('base64');
-  const token = { algorithm: alg, signature };
-  for (const key of DELEGATION_SIGNED_FIELDS) {
-    token[key] = fields[key];
-  }
+  const token = pickSignedFields(fields, DELEGATION_SIGNED_FIELDS);
+  token.algorithm = alg;
+  token.signature = signature;
   return token;
 }
 
@@ -83,13 +111,18 @@ export function verifyDelegationTokenSignature(token, publicKey, algorithm = tok
     if (!alg) {
       return false;
     }
-    // Canonical base64 check (reject garbage that Buffer.from would silently skip).
-    const signature = Buffer.from(token.signature, 'base64');
+    // Accept standard base64 and base64url signature strings.
+    const b64 = token.signature.replace(/-/g, '+').replace(/_/g, '/');
+    const signature = Buffer.from(b64, 'base64');
     if (signature.length === 0) {
       return false;
     }
-    const data = Buffer.from(canonicalDelegationPayload(token), 'utf8');
-    return crypto.verify(alg, data, publicKey, signature);
+    for (const payload of delegationSigningPayloads(token)) {
+      if (crypto.verify(alg, payload, publicKey, signature)) {
+        return true;
+      }
+    }
+    return false;
   } catch {
     return false;
   }

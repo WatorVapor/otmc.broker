@@ -934,8 +934,9 @@ test('AUTH 0x19 rejects expired, future-issued, inverted, and over-long token li
         (now) => ({ issuedAt: now + 3600, expiresAt: now + 3660 }),      // Future issuedAt (1h ahead)
         (now) => ({ issuedAt: now + 3600, expiresAt: now + 120 }),       // Future issuedAt with near exp
         (now) => ({ issuedAt: now, expiresAt: now + 600 }),              // TTL exceeds maxTtlSeconds (60)
-        (now) => ({ issuedAt: String(now), expiresAt: now + 60 }),       // String timestamp not accepted in v1
-        (now) => ({ issuedAt: now * 1000, expiresAt: (now + 60) * 1000 }), // Millisecond timestamp not accepted
+        () => ({ issuedAt: 'not-a-timestamp', expiresAt: 9999999999 }),  // Non-time string
+        (now) => ({ issuedAt: now, expiresAt: true }),                   // Non-numeric type
+        (now) => ({ issuedAt: -50, expiresAt: now + 60 }),               // Non-positive issuedAt
     ];
     for (const makeTimes of cases) {
         const { session, socket } = setupDelegationSession({ maxTtlSeconds: 60 });
@@ -1176,6 +1177,249 @@ test('AUTH 0x19 delegation round-trip works over real mqtt-packet wire bytes', (
     });
     assert.equal(puback.cmd, 'puback');
     assert.equal(puback.reasonCode, 0x00);
+});
+
+test('AUTH 0x19 recognizes exact whitepaper v1 token format signed with Intermediate key (no algorithm field)', () => {
+    // Build `claims` in the exact key order shown in Whitepaper-zh.md and sign
+    // `JSON.stringify(claims)` with crypto.sign('sha256', ...), producing the
+    // token `{ ...claims, signature }` (no `algorithm` property).
+    const clientId = 'wp-leaf-01';
+    const { session, socket, T, I, L } = setupDelegationSession({
+        clientId,
+        verified: new Set([DEFAULT_L]),
+        certPub: ['{T}/{I}/{L}/#'],
+    });
+    assert.equal(publishReason(session, socket, `${T}/${I}/line1/status`), REASON_NOT_AUTHORIZED);
+
+    const nonce = requestReauthNonce(session, socket);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const claims = {
+        version: 'otmc-acl-delegation/v1',
+        audience: brokerPubSub.nodeId,
+        top: T,
+        intermediate: I,
+        subjectLeaf: L,
+        clientId,
+        scope: `${T}/${I}/#`,
+        nonce,
+        issuedAt: nowSec,
+        expiresAt: nowSec + 120,
+        purpose: 'publish_delegation',
+    };
+    const signature = crypto.sign('sha256', Buffer.from(JSON.stringify(claims)), interPrivateKey).toString('base64');
+    const token = { ...claims, signature };
+    assert.equal(token.algorithm, undefined);
+
+    const resp = sendDelegationAuth(session, socket, token);
+    assert.equal(resp.cmd, 'auth');
+    assert.equal(resp.reasonCode, REASON_SUCCESS);
+    assert.equal(socket.ended, false);
+    assert.equal(publishReason(session, socket, `${T}/${I}/line1/status`), REASON_SUCCESS);
+    assert.equal(publishReason(session, socket, `${T}/outside-i`), REASON_NOT_AUTHORIZED);
+});
+
+test('AUTH 0x19 supports whitepaper {T}/{I}/{L} scope placeholders and signed ISO/ms/string timestamps', () => {
+    // Literal "{T}/{I}/#" placeholder scope from the whitepaper example.
+    {
+        const { session, socket, T, I } = setupDelegationSession({
+            verified: new Set([DEFAULT_L]),
+            certPub: ['{T}/{I}/{L}/#'],
+        });
+        const token = signTokenFor(session, socket, { scope: '{T}/{I}/#' });
+        assert.equal(sendDelegationAuth(session, socket, token).reasonCode, REASON_SUCCESS);
+        assert.equal(publishReason(session, socket, `${T}/${I}/sibling/x`), REASON_SUCCESS);
+        assert.equal(publishReason(session, socket, `${T}/top`), REASON_NOT_AUTHORIZED);
+    }
+
+    // Literal narrower "{T}/{I}/{L}/#" placeholder scope.
+    {
+        const { session, socket, T, I, L } = setupDelegationSession({
+            verified: new Set([DEFAULT_L]),
+        });
+        const token = signTokenFor(session, socket, { scope: '{T}/{I}/{L}/#' });
+        assert.equal(sendDelegationAuth(session, socket, token).reasonCode, REASON_SUCCESS);
+        assert.equal(publishReason(session, socket, `${T}/${I}/${L}/own`), REASON_SUCCESS);
+        assert.equal(publishReason(session, socket, `${T}/${I}/sibling`), REASON_NOT_AUTHORIZED);
+    }
+
+    // ISO 8601 timestamps (same format as challenge timeStamp), ms timestamps, numeric strings.
+    {
+        const nowMs = Date.now();
+        const variants = [
+            { issuedAt: new Date(nowMs).toISOString(), expiresAt: new Date(nowMs + 60000).toISOString() },
+            { issuedAt: nowMs, expiresAt: nowMs + 60000 },
+            { issuedAt: String(Math.floor(nowMs / 1000)), expiresAt: String(Math.floor(nowMs / 1000) + 60) },
+        ];
+        for (const times of variants) {
+            const { session, socket, T, I } = setupDelegationSession();
+            const token = signTokenFor(session, socket, { scope: `${T}/${I}/#`, ...times });
+            assert.equal(sendDelegationAuth(session, socket, token).reasonCode, REASON_SUCCESS);
+        }
+    }
+
+    // Unresolved placeholder braces are rejected even with a valid signature.
+    {
+        const { session, socket } = setupDelegationSession();
+        const token = signTokenFor(session, socket, { scope: '{T}/{UNKNOWN}/#' });
+        assertRejectedAndDisconnected(session, socket, sendDelegationAuth(session, socket, token));
+    }
+});
+
+test('AUTH 0x19 accepts whitepaper token under common envelopes and raw base64 authenticationData', () => {
+    const makeRawSigned = (session, socket) => {
+        const policy = session.internal.access.get(socket.clientId);
+        const { T, I, L } = policy.spaceBinding;
+        const nonce = requestReauthNonce(session, socket);
+        const nowSec = Math.floor(Date.now() / 1000);
+        const claims = {
+            version: 'otmc-acl-delegation/v1', audience: brokerPubSub.nodeId, top: T, intermediate: I, subjectLeaf: L,
+            clientId: socket.mqttClientId, scope: `${T}/${I}/#`, nonce, issuedAt: nowSec, expiresAt: nowSec + 60,
+            purpose: 'publish_delegation',
+        };
+        const signature = crypto.sign('sha256', Buffer.from(JSON.stringify(claims)), interPrivateKey).toString('base64');
+        return { token: { ...claims, signature }, T, I };
+    };
+
+    // Envelope: { delegation: <token> } (whitepaper variable name `delegation`).
+    {
+        const { session, socket } = setupDelegationSession();
+        const { token, T, I } = makeRawSigned(session, socket);
+        const resp = sendReauthPayload(session, socket, { delegation: token });
+        assert.equal(resp.cmd, 'auth');
+        assert.equal(resp.reasonCode, REASON_SUCCESS);
+        assert.equal(publishReason(session, socket, `${T}/${I}/a/b`), REASON_SUCCESS);
+    }
+
+    // Envelope: token JSON object directly as authenticationData (no wrapper).
+    {
+        const { session, socket, T, I } = setupDelegationSession();
+        const { token } = makeRawSigned(session, socket);
+        socket.writes.length = 0;
+        session.handlePacket(socket, {
+            cmd: 'auth',
+            reasonCode: 0x19,
+            properties: {
+                authenticationMethod: 'certchain',
+                authenticationData: JSON.stringify(token),
+            },
+        });
+        assert.equal(onlyPacket(socket).reasonCode, REASON_SUCCESS);
+        assert.equal(publishReason(session, socket, `${T}/${I}/direct`), REASON_SUCCESS);
+    }
+
+    // Raw base64 (and base64url) token bytes directly in binary authenticationData over mqtt-packet wire bytes.
+    for (const enc of ['base64', 'base64url']) {
+        const socket = createSocket();
+        const session = new ClientSession(socket);
+        const { T, I } = { T: DEFAULT_T, I: DEFAULT_I };
+        certificateState.verified = new Set([DEFAULT_L]);
+        certificateState.aclExtensionJson = JSON.stringify({
+            version: 1, type: 'ceiling', namespace: '{T}',
+            pub: ['{T}/{I}/{L}/#'], sub: ['{T}/#'],
+            delegation: { allowed: true, scope: '{T}/{I}/#', maxTtlSeconds: 300 },
+        });
+        const exchange = (packetObj) => {
+            socket.writes.length = 0;
+            session.parse(mqttPacket.generate(packetObj, { protocolVersion: 5 }));
+            const out = socket.writes.map((b) => parsePacket(b));
+            socket.writes.length = 0;
+            return out;
+        };
+        exchange({ cmd: 'connect', protocolId: 'MQTT', protocolVersion: 5, clean: true, clientId: `raw-b64-${enc}` });
+        // Authenticate initial cert challenge.
+        const ch1 = session.internal.collect.getChallenge(socket.clientId);
+        exchange({
+            cmd: 'auth', reasonCode: 0x18,
+            properties: {
+                authenticationMethod: 'certchain',
+                authenticationData: JSON.stringify(authData({
+                    challenges: [{ data: { challenge: ch1, timeStamp: new Date().toISOString() }, signature: 'c2ln', algorithm: 'SHA256', keyAddress: DEFAULT_L }],
+                })),
+            },
+        });
+        assert.equal(socket.authenticated, true);
+
+        const [chal] = exchange({
+            cmd: 'auth', reasonCode: 0x19,
+            properties: {
+                authenticationMethod: 'certchain',
+                authenticationData: Buffer.from(JSON.stringify({ requestChallenge: true }), 'utf8'),
+            },
+        });
+        const nonce = chal.properties.authenticationData.toString();
+        const nowSec = Math.floor(Date.now() / 1000);
+        const claims = {
+            version: 'otmc-acl-delegation/v1', audience: brokerPubSub.nodeId, top: T, intermediate: I, subjectLeaf: DEFAULT_L,
+            clientId: `raw-b64-${enc}`, scope: `${T}/${I}/#`, nonce, issuedAt: nowSec, expiresAt: nowSec + 60,
+            purpose: 'publish_delegation',
+        };
+        const signature = crypto.sign('sha256', Buffer.from(JSON.stringify(claims)), interPrivateKey).toString('base64');
+        const tokenJson = Buffer.from(JSON.stringify({ ...claims, signature }), 'utf8');
+        const encoded = enc === 'base64url' ? tokenJson.toString('base64url') : tokenJson.toString('base64');
+
+        const [resp] = exchange({
+            cmd: 'auth', reasonCode: 0x19,
+            properties: {
+                authenticationMethod: 'certchain',
+                authenticationData: Buffer.from(encoded, 'utf8'),
+            },
+        });
+        assert.equal(resp.cmd, 'auth');
+        assert.equal(resp.reasonCode, REASON_SUCCESS);
+        assert.equal(socket.ended, false);
+    }
+});
+
+test('AUTH 0x19 keeps strict audience and unconsumed nonce checks for whitepaper-format tokens', () => {
+    // Literal 'broker-id' placeholder audience != real broker nodeId is still rejected.
+    {
+        const { session, socket, T, I, L } = setupDelegationSession();
+        const nonce = requestReauthNonce(session, socket);
+        const nowSec = Math.floor(Date.now() / 1000);
+        const claims = {
+            version: 'otmc-acl-delegation/v1', audience: 'broker-id', top: T, intermediate: I, subjectLeaf: L,
+            clientId: socket.mqttClientId, scope: `${T}/${I}/#`, nonce, issuedAt: nowSec, expiresAt: nowSec + 60,
+            purpose: 'publish_delegation',
+        };
+        const signature = crypto.sign('sha256', Buffer.from(JSON.stringify(claims)), interPrivateKey).toString('base64');
+        const resp = sendDelegationAuth(session, socket, { ...claims, signature });
+        assertRejectedAndDisconnected(session, socket, resp);
+    }
+
+    // Initial CONNECT challenge nonce was consumed at login; reusing it without a fresh challenge is rejected.
+    {
+        const socket = createSocket();
+        const session = new ClientSession(socket);
+        const { T, I, L } = { T: DEFAULT_T, I: DEFAULT_I, L: DEFAULT_L };
+        certificateState.verified = new Set([DEFAULT_L]);
+        certificateState.aclExtensionJson = JSON.stringify({
+            version: 1, type: 'ceiling', namespace: '{T}',
+            pub: ['{T}/{I}/{L}/#'], sub: ['{T}/#'], delegation: { allowed: true },
+        });
+        connect(session, { clientId: 'reuse-init-challenge' });
+        const initialNonce = session.internal.collect.getChallenge(socket.clientId);
+        socket.writes.length = 0;
+        const connack = authenticate(session, socket);
+        assert.equal(connack.reasonCode, REASON_SUCCESS);
+        assert.equal(session.internal.collect.getChallenge(socket.clientId), undefined);
+
+        const nowSec = Math.floor(Date.now() / 1000);
+        const claims = {
+            version: 'otmc-acl-delegation/v1', audience: brokerPubSub.nodeId, top: T, intermediate: I, subjectLeaf: L,
+            clientId: 'reuse-init-challenge', scope: `${T}/${I}/#`, nonce: initialNonce, issuedAt: nowSec, expiresAt: nowSec + 60,
+            purpose: 'publish_delegation',
+        };
+        const signature = crypto.sign('sha256', Buffer.from(JSON.stringify(claims)), interPrivateKey).toString('base64');
+        socket.writes.length = 0;
+        session.handlePacket(socket, {
+            cmd: 'auth', reasonCode: 0x19,
+            properties: { authenticationMethod: 'certchain', authenticationData: JSON.stringify({ delegationToken: { ...claims, signature } }) },
+        });
+        const resp = onlyPacket(socket);
+        assert.equal(resp.cmd, 'disconnect');
+        assert.equal(resp.reasonCode, REASON_NOT_AUTHORIZED);
+        assert.equal(socket.ended, true);
+    }
 });
 
 test('A failed AUTH attempt also consumes the pending challenge', () => {
