@@ -1,0 +1,140 @@
+name: SpaceService tests
+
+on:
+  push:
+    paths:
+      - 'Dashboard/SpaceService/**'
+      - '.github/workflows/spaceservice-test.yml'
+  pull_request:
+    paths:
+      - 'Dashboard/SpaceService/**'
+      - '.github/workflows/spaceservice-test.yml'
+  workflow_dispatch:
+    inputs:
+      space_api_base_url:
+        description: 'Optional deployed SpaceService base URL (e.g. https://otmc-dashboard.wator.xyz/api/v1/space). Leave empty to run against a local ephemeral instance.'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  node-tests:
+    name: Node tests (test/*.test.mjs)
+    runs-on: ubuntu-26.04
+    defaults:
+      run:
+        working-directory: Dashboard/SpaceService
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Run node:test suites
+        run: npm test
+
+  rest-api-tests:
+    name: Pytest REST API tests (test/test-space.py)
+    runs-on: ubuntu-26.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install SpaceService dependencies
+        working-directory: Dashboard/SpaceService
+        run: npm install --no-audit --no-fund
+
+      - name: Install Python test dependencies
+        run: python -m pip install -r Dashboard/SpaceService/test/requirements.txt
+
+      - name: Start local SpaceService with a throwaway CA
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.space_api_base_url == '' }}
+        working-directory: Dashboard/SpaceService
+        run: |
+          set -euo pipefail
+          WORK_DIR="$RUNNER_TEMP/space-service-ci"
+          mkdir -p "$WORK_DIR/client_cert" "$WORK_DIR/run"
+
+          openssl req -x509 -newkey rsa:2048 -nodes \
+            -keyout "$WORK_DIR/client_cert/client-broker-inter.key" \
+            -out "$WORK_DIR/client_cert/client-broker-inter.crt" \
+            -days 2 \
+            -subj "/CN=OTMC-Client_Intermediate_4_Client_Broker_Inter_Cert" \
+            -addext "basicConstraints=critical,CA:TRUE" \
+            -addext "keyUsage=critical,keyCertSign,cRLSign" \
+            >/dev/null 2>&1
+
+          printf '[ v3_req ]\nbasicConstraints = critical,CA:FALSE\nkeyUsage = critical,digitalSignature\nextendedKeyUsage = clientAuth\n' \
+            > "$WORK_DIR/client_cert/client-space-top.ext"
+
+          cat > "$WORK_DIR/server.mjs" <<'EOF'
+          import http from 'node:http';
+          import { writeFileSync } from 'node:fs';
+          import { pathToFileURL } from 'node:url';
+          import path from 'node:path';
+
+          const { createApp } = await import(
+            pathToFileURL(path.join(process.cwd(), 'app.mjs')).href
+          );
+          const app = createApp({
+            clientRoot: process.env.CI_CLIENT_ROOT,
+            tempDir: process.env.CI_TEMP_DIR,
+            powDifficulty: 12,
+          });
+          const server = http.createServer(app);
+          server.listen(0, '127.0.0.1', () => {
+            const { port } = server.address();
+            writeFileSync(process.env.CI_URL_FILE, `http://127.0.0.1:${port}`);
+          });
+          EOF
+
+          CI_CLIENT_ROOT="$WORK_DIR/client_cert" \
+          CI_TEMP_DIR="$WORK_DIR/run" \
+          CI_URL_FILE="$WORK_DIR/base_url" \
+          nohup node "$WORK_DIR/server.mjs" > "$WORK_DIR/server.log" 2>&1 &
+          echo $! > "$WORK_DIR/server.pid"
+
+          for _ in $(seq 1 50); do
+            if [ -s "$WORK_DIR/base_url" ]; then break; fi
+            sleep 0.2
+          done
+          if [ ! -s "$WORK_DIR/base_url" ]; then
+            cat "$WORK_DIR/server.log"
+            exit 1
+          fi
+
+          echo "SPACE_API_BASE_URL=$(cat "$WORK_DIR/base_url")" >> "$GITHUB_ENV"
+
+      - name: Use provided SpaceService base URL
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.space_api_base_url != '' }}
+        env:
+          PROVIDED_URL: ${{ inputs.space_api_base_url }}
+        run: echo "SPACE_API_BASE_URL=$PROVIDED_URL" >> "$GITHUB_ENV"
+
+      - name: Run pytest REST API tests
+        working-directory: Dashboard/SpaceService/test
+        run: pytest -v -p no:cacheprovider test-space.py
+
+      - name: Stop local SpaceService
+        if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.space_api_base_url == '') }}
+        run: |
+          PID_FILE="$RUNNER_TEMP/space-service-ci/server.pid"
+          if [ -f "$PID_FILE" ]; then
+            kill "$(cat "$PID_FILE")" 2>/dev/null || true
+          fi

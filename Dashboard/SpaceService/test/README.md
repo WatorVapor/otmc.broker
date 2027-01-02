@@ -33,3 +33,17 @@ Override the target with `SPACE_API_BASE_URL`, for example:
 SPACE_API_BASE_URL=https://example.test/api/v1/space \
   docker compose run --rm dash-space-test
 ```
+
+## GitHub Actions CI
+
+`.github/workflows/spaceservice-test.yml` runs on pushes/PRs touching
+`Dashboard/SpaceService/**` (and via manual `workflow_dispatch`):
+
+- `node-tests`: `npm install` + `npm test` in `Dashboard/SpaceService`
+  (`app.test.mjs` and `sign_openssl.test.mjs`, Node 26 on `ubuntu-26.04`).
+- `rest-api-tests`: generates a throwaway `client-broker-inter` CA in a temp
+  dir, starts a local `createApp()` HTTP server on `127.0.0.1`, and runs
+  `pytest -v -p no:cacheprovider test-space.py` against it with
+  `SPACE_API_BASE_URL` set automatically (no production server is touched).
+  To run the Python tests against a deployed URL instead, trigger the
+  workflow manually and fill in `space_api_base_url`.
