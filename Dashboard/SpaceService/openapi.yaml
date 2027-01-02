@@ -13,10 +13,14 @@ info:
     3. 将 `csr`、`profile: "space-1st-level"`、`pow: { challenge, nonce }` POST 到
        `/sign/client/space-1st-level`。验证成功后该 `challenge` 立即失效，不可重放。
 
-    ### 鉴权说明
+    ### 开放注册与防滥用说明
 
-    `POST /sign/client/space-1st-level` 当前接受任意 `Authorization` 头（`authenticateBearer` 为空操作），
-    没有真实的 token 校验。请仅在受信任的本机或内网环境中暴露该服务。
+    `POST /sign/client/space-1st-level` 面向任何人开放注册（创建 Space 不需要预先申请账号或 Token），
+    接口不使用 Bearer/JWT 鉴权，`Authorization` 请求头无需提供。防滥用由一次性工作量证明（PoW）完成。
+
+    SpaceService 只负责使用 Broker 侧 `client-broker-inter` CA 签发 Space 一级 CA 证书（Top）。
+    Space 二级 CA（Intermediate）与 Leaf 证书由 Space 所有者使用自己的上级 CA 私钥在本地签发
+    （私钥不离开所有者），不需要也不由 SpaceService 远程代签。
 servers:
   - url: /api/v1/space
     description: 通过 Dashboard nginx 同源访问（推荐）；nginx 会剥掉该前缀。
@@ -121,7 +125,7 @@ paths:
         - 请求体必须是 JSON，大小上限 64 KB；超限返回 413 `{"error":"internal error"}`。
         - JSON 解析失败返回 400 `{"error":"internal error"}`。
         - 请求体中的多余字段会被忽略（例如前端可能发送的 `keyUsage`、`basicConstraints`、`requestedDays`）。
-        - 当前未实现真实鉴权，`Authorization` 请求头可选且会被忽略。
+        - 接口开放注册，无需提供 `Authorization` 请求头。
 
         `pow` 验证失败时可能返回的 400 错误码：
         `pow is required`、`invalid pow challenge`、`invalid pow nonce`、
@@ -129,14 +133,6 @@ paths:
 
         同一次挑战可以尝试多个不同 nonce；如果 nonce 不满足难度，challenge 仍保持有效，
         客户端可以继续求解，直到成功或过期。一个 challenge 只有在验证成功后才会被消费。
-      parameters:
-        - name: Authorization
-          in: header
-          required: false
-          description: 可选，当前服务端不做任何校验（`authenticateBearer` 为空操作），保留该头仅为兼容未来鉴权。
-          schema:
-            type: string
-            example: Bearer <token>
       requestBody:
         required: true
         content:

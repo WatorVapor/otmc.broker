@@ -200,7 +200,7 @@ def test_sign_space_first_level_certificate() -> None:
             "nonce": nonce,
         },
     }
-    response = post_sign(payload, headers={"Authorization": "Bearer test-token"})
+    response = post_sign(payload)
     assert_sign_response(response, csr)
 
 

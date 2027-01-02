@@ -255,7 +255,7 @@ Broker 和 dynamic-backend 使用的 key 和 channel：
 - `Nodejs_Broker/config.mjs` 通过 `os.networkInterfaces()` 从 `tailscale0` 的全局 IPv6 地址推导 `config.mqtt.host`，使用端口 `18883`，并硬编码 Valkey DNS 名称和 TLS 选项（包括 `insecure: true` / `rejectUnauthorized: false`）。它同时定义了 Glide 风格的 `config.valkey`（目前未被 `redis_config.mjs` 使用）和实际使用的 node-redis `config.redis` 集群配置。没有环境变量覆盖。
 - `HAProxy_Gate/dynamic-backend/config.mjs` 硬编码相同的 Valkey 主机/TLS，以及 HAProxy 的管理 socket 和后端路径。
 - `WebSocket_Gate/WebSocketToBroker` 硬编码 `/usr/local/etc/certs/client_cert` 信任锚、`/usr/local/etc/haproxy/backends` 和 UDS `/var/run/otmc/websocket.mqtt.sock`。`OTMC_DUMP_CERTS=1` 启用详细证书转储。
-- `Dashboard/SpaceService` 硬编码 `/usr/local/etc/certs/client_cert` 和 `/var/run/otmc`；`SIGN_TOKEN` 未使用。
+- `Dashboard/SpaceService` 硬编码 `/usr/local/etc/certs/client_cert` 和 `/var/run/otmc`；签名接口开放任何人注册 Space，通过 PoW 防滥用（不需要 Bearer Token）。
 - `config.mqtt` 地址是其他节点在 `:18883` 上拨号的目标，因此必须能从其他节点访问。
 
 ## Dashboard
@@ -285,14 +285,14 @@ token 是 JSON，包含 `v`、`alg: ECDSA-P384-SHA384`、`ts`、`cid`、`payload
 
 `SpaceService/server.mjs` 监听 `/var/run/otmc/space.api.sock`；在 dashboard 辅助脚本中，这是主机上的 `/dev/shm/otmc-dashboard`。Dashboard nginx 在剥离 `/api/v1/space` 后将 `/api/v1/space/*` 代理到它。
 
-- 只存在 `space-1st-level` profile。
+- 只存在 `space-1st-level` profile（用 `client-broker-inter` 签发 Space Top CA）。Intermediate/Leaf 证书由 Space 所有者自持的上级 CA 私钥在本地签发，不经 SpaceService 代签。
 - CSR CN 必须匹配 `^OTMC-Client_Intermediate_4_Space_1st_level_Cert$`。
 - 它使用 `client_cert/client-broker-inter.{crt,key}` 和 `client-space-top.{ext,srl}` 签名。
 - 如果 CSR 包含 MQTT ACL OID `1.3.6.1.4.1.99999.1.1`，它会从基础扩展文件中移除该 OID，并向 `openssl` 传递 `-copy_extensions copy`。
 - 服务内部真实路由是 `/sign/client/space-1st-level`。
 - `GET /pow/challenge` 在内存中签发一次性、5 分钟有效的 SHA-256 工作量证明挑战（默认 18 个前导零位，上限 10,000 条）。签名请求必须携带 `pow: { challenge, nonce }`，且 `SHA-256("<challenge>:<nonce>")` 至少具有 `difficulty` 个前导零位；浏览器 leader 安装页面会自动完成计算。
 - 每个请求的工作目录以 CSR 的 SHA-256 命名，临时 CSR/证书/扩展文件随后会被删除。
-- `authenticateBearer` 当前是 no-op，`SIGN_TOKEN` 未使用，因此 HTTP API 没有真正的认证。
+- HTTP API 设计上不做鉴权（`authenticateBearer` 与 `SIGN_TOKEN` 已删除）：任何人都可以创建 Space，由 PoW 防止滥用。
 
 ## 已知限制
 
@@ -325,7 +325,7 @@ WebSocket_Gate：
 Dashboard / SpaceService：
 
 - PoW challenge 存储在进程内内存映射中；重启会丢弃未完成的 challenge，多个 SpaceService 进程之间也不会共享。
-- `authenticateBearer` 是 no-op，`SIGN_TOKEN` 未使用；不要将签名 API 暴露到本地 nginx 之外。PoW 是滥用防护，不是认证。
+- 注册按设计为无 Bearer 认证的开放注册，PoW 是防滥用机制；PoW challenge 保存在进程内存中（见上一条）。
 - `npm run dev` 和 `server.mjs` 在监听前删除 socket 路径；进程崩溃可能留下陈旧 socket 直到下次启动。
 - nginx 容器需要主机上存在 `/watorvapor/ecdsa-cert/certbot/etc`。
 - `Dashboard/www` 已提交并直接提供服务；没有构建步骤。

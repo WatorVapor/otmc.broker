@@ -20,7 +20,7 @@
 | Three-layer binding and Space isolation | Only the deepest three hashes are used; Top/Intermediate/Leaf mapping and Space boundary are not explicitly validated | Strictly validate `T→I→L` binding and Space namespace boundary | Phase 1 |
 | Session state and matching correctness | Exact subscription hides wildcard subscribers; overlapping wildcards duplicate delivery; module-level shared Maps; parser lacks `protocolVersion: 5` | Correct MQTT wildcard matching, deduplication, per-instance state, standalone `AUTH` parsing | Phase 1 |
 | Delegation and re-authentication | No delegation token; no `AUTH 0x19 Re-authenticate` ACL refresh | Delegation token validation, temporary ACL with expiry, re-authentication flow | Phase 2 |
-| Certificate lifecycle | `SpaceService` has only the `space-1st-level` profile; `authenticateBearer` is a no-op | Intermediate/Leaf signing profiles, ACL validation at signing, real API auth | Phase 2 |
+| Delegation tooling and SpaceService cleanup | `SpaceService` signing only `space-1st-level` (Space Top) is by design; unused `authenticateBearer`/`SIGN_TOKEN` remains in code; local Intermediate delegation-signing tooling is missing | Remove Bearer leftovers (keep open registration + PoW abuse protection); provide local delegation issuance/submission tooling | Phase 2 |
 | Cross-broker routing and isolation | All messages are broadcast on one global channel; no Space isolation; remote subscription table unused | Space-isolated channels / targeted routing, zero cross-Space leakage | Phase 3 |
 | Ingress consistency | HAProxy and `WebSocket_Gate` choose backends using different hash targets; WebSocket gate reads backends once at startup and needs a restart | Unify Space Top hash routing; dynamically refresh backends | Phase 3 |
 | Operations and configuration | Hardcoded host/cert/Valkey settings; some TLS verification is loose; stale/broken compose services; no CI/conformance tests | Externalized configuration, stricter TLS, compose fixes, basic CI and E2E tests | Phase 3 |
@@ -31,7 +31,7 @@
 | Phase | Duration | Priority | Theme | Key deliverable |
 |---|---|---|---|---|
 | Phase 1 | ~1 month | Highest (P0) | Trust root, certificate-embedded ACL, three-layer enforcement | Broker strictly enforces Space certificate ACL and three-layer boundaries; protocol/session bugs fixed |
-| Phase 2 | ~1 month | High (P1) | Delegation signing, `AUTH 0x19` re-authentication, certificate lifecycle | Leaf can temporarily elevate and lose permissions; SpaceService supports full hierarchy signing and real auth |
+| Phase 2 | ~1 month | High (P1) | Delegation signing, `AUTH 0x19` re-authentication, delegation tooling | Leaf can temporarily elevate and lose permissions; Intermediate can sign delegation tokens locally |
 | Phase 3 | ~1 month | Medium (P2) | Multi-node cluster routing, Space isolation, ingress consistency | Cross-broker Space isolation and targeted routing; consistent ingress routing; dynamic backend sync |
 | Phase 4 | ~1 month | Lowest (P3) | Low-priority backlog: protocol cleanup, observability, ecosystem, compatibility certification, optional federation | All remaining low-priority work, prioritized individually |
 
@@ -73,9 +73,9 @@
 
 ---
 
-### Phase 2 (Month 2, high priority): Delegation, Re-authentication, and Certificate Lifecycle
+### Phase 2 (Month 2, high priority): Delegation, Re-authentication, and Delegation Tooling
 
-**Goal**: implement the whitepaper's delegation authorization when a Leaf lacks the Intermediate private key, plus `AUTH 0x19` permission refresh, and complete the minimum viable certificate issuance lifecycle.
+**Goal**: implement the whitepaper's delegation authorization when a Leaf lacks the Intermediate private key, plus `AUTH 0x19` permission refresh, and provide local delegation issuance/usage tooling (keeping SpaceService open for registration and limited to signing the Space 1st-level CA).
 
 **Work items**
 
@@ -92,17 +92,24 @@
    - Provide a reference implementation/CLI for an Intermediate node to issue delegation tokens (signed with the Intermediate private key), plus a Leaf request/submission flow example.
    - Update `OutTest/client_mtls` and `Client_Mqtt/Javascript_Client` reference clients to support `AUTH 0x19`, delegation submission, and error handling.
    - Document token JSON examples, nonce/validity rules, and security constraints.
-4. **SpaceService and Dashboard certificate lifecycle**
-   - Extend `SpaceService` with Intermediate / Leaf signing profiles or a generic hierarchy signing endpoint in addition to `space-1st-level`; validate ACL namespace and schema before signing and reject escalating ACLs.
-   - Implement real request authentication (Bearer/JWT or mTLS local channel) to replace the no-op `authenticateBearer`; make PoW challenges safe across multi-process/restarts (shared storage, or rate limiting plus short TTL); update `openapi.yaml`.
-   - Dashboard pages support editing pub/sub ACL when creating a Space, signing Intermediate/Leaf certificates, importing/exporting chains, and initiating delegation/re-authentication; keep `Dashboard/www` directly deployable as static pages.
-   - Add `node:test` and real-`openssl` E2E tests.
+4. **Delegation tooling and SpaceService cleanup**
+
+   > **Clarification on the withdrawn "certificate lifecycle" proposal**:
+   > - **Only `space-1st-level` belongs in SpaceService**: only the Space Top CA is signed by the broker-trusted CA (`client-broker-inter`). Intermediate CAs are signed by the Space Top private key and Leaves by the Intermediate private key; those parent CA keys are held by the Space owner / Intermediate nodes and signing happens locally (Dashboard `edge/leader` generates openssl commands locally with `remote: false`). Remote signing by SpaceService would require handing over private keys and is unnecessary because the Broker verifies the `T→I→L` chain.
+   > - **Open registration instead of `authenticateBearer`**: anyone may create a new Space with its own independent `{T}` namespace; abuse protection is PoW. Therefore remove leftover `authenticateBearer` and `allowedBearer`/`SIGN_TOKEN` code rather than adding JWT/Bearer auth.
+   > - **No "escalating ACL" rejection at signing**: a Space Top certificate defines its own `{T}` namespace, and its owner chooses its ceiling ACL; the Broker already validates schema/namespace at connect time and falls back to the default ceiling ACL on invalid input.
+
+   **Actual work in this phase**:
+   - Delete `authenticateBearer`, `allowedBearer` and `SIGN_TOKEN` leftovers in SpaceService and update `openapi.yaml`, tests, and README (keep open registration + PoW). Multi-process/restart PoW storage sharing is only an optional operational enhancement, not an authentication requirement.
+   - Provide a local CLI/script for an Intermediate node to sign delegation tokens with its Intermediate private key, plus an example of a Leaf importing its chain/token and submitting `AUTH 0x19` (aligned with work item 3).
+   - Keep Dashboard's local Intermediate/Leaf generation, ACL template editing, and chain import/export (`Dashboard/www` static pages); document the delegation flow without requiring intermediate private keys to be sent to SpaceService.
+   - Update/add `node:test` cases (e.g. signing succeeds with valid PoW and no `Authorization` header).
 
 **Acceptance criteria**
 
 - A Leaf without the Intermediate private key obtains a short-lived Intermediate-signed delegation token, gains `{T}/{I}/#` (or narrower) temporary publish permission via `AUTH 0x19` without disconnecting, and loses it on expiry/disconnect/downgrade.
 - Forged signatures, wrong `clientId`, expired/future timestamps, scope escalation, reused nonces, and Leaf-to-Leaf re-delegation are rejected with the proper disconnect/error code.
-- `SpaceService` signs three-layer certificates and cannot sign escalating ACLs; the HTTP API has real authentication; unit and E2E tests pass.
+- `SpaceService` remains open for registration (PoW abuse protection) with no `authenticateBearer`/`SIGN_TOKEN` leftovers in code or docs; locally Intermediate-signed delegation tokens work for Leaf `AUTH 0x19` submission; unit and E2E tests pass.
 
 ---
 
@@ -176,6 +183,6 @@
 
 - **Phase dependencies**: Phase 1 certificate parsing, three-layer binding, and per-instance state refactoring are prerequisites for Phase 2 delegation/re-authentication; Phase 1's extension schema underpins Phase 2's delegation policy fields; Phase 3 cross-broker Space isolation depends on Phase 1's Space boundary definition.
 - **Compatibility**: existing certificates may lack the ACL extension; Phase 1 must preserve fallback default subscription `{T}/#`; the ACL extension schema needs a version and migration notes.
-- **Security regressions**: provide deployment examples before tightening TLS verification and HTTP authentication so existing deployments do not break after upgrade.
+- **Security regressions**: provide deployment examples before tightening MQTT ingress TLS verification so existing deployments do not break after upgrade (SpaceService HTTP stays open for registration with no auth changes).
 - **Performance**: cross-broker targeted routing and file hot refresh need concurrency/load tests to avoid broadcast storms and frequent HAProxy reloads.
 - **Non-goals reminder**: no public Broker/Valkey hosting, no public SLA, no ownership transfer/key recovery, no large-scale IoT; these are not planned deliverables.

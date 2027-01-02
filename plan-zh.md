@@ -20,7 +20,7 @@
 | 三层绑定与 Space 隔离 | 仅取最深 3 个哈希，未显式确认 Top/Intermediate/Leaf 对应关系与 Space 边界 | 严格校验 `T→I→L` 绑定和 Space 命名空间边界 | 阶段 1 |
 | 会话状态与匹配正确性 | `ClientTopic` 精确订阅存在时通配订阅丢失；重叠订阅重复投递；模块级全局 Map；解析器未设置 `protocolVersion: 5` | 正确 MQTT 通配匹配、去重、实例隔离、兼容独立 `AUTH` 报文 | 阶段 1 |
 | 委托签名与重新认证 | 无委托令牌、无 `AUTH 0x19 Re-authenticate` 权限刷新 | 委托令牌校验、临时 ACL 与过期回收、重新认证流程 | 阶段 2 |
-| 证书生命周期 | `SpaceService` 仅有 `space-1st-level` 配置文件；`authenticateBearer` 为空实现 | Intermediate/Leaf 签发配置、ACL 签发校验、真实鉴权 | 阶段 2 |
+| 委托签发工具与 SpaceService 清理 | `SpaceService` 只签发 `space-1st-level`（Space Top）属预期设计，代码残留无用的 `authenticateBearer`/`SIGN_TOKEN`；缺少 Intermediate 本地签发委托令牌的配套工具 | 删除 Bearer 残留代码（保持开放注册 + PoW 防滥用）；提供 Intermediate 本地签委托令牌、Leaf 提交委托的工具链 | 阶段 2 |
 | 跨 Broker 路由与隔离 | 所有消息广播到全局通道，未按 Space 隔离，未利用远端订阅表 | Space 隔离通道/定向路由，Space 间零泄漏 | 阶段 3 |
 | 入口一致性 | HAProxy 与 `WebSocket_Gate` 选择后端使用的哈希目标不一致；WebSocket 网关启动时静态读取 backend 且依赖重启 | 统一 Space Top 哈希路由规则，backend 动态刷新 | 阶段 3 |
 | 运维与配置 | 主机地址/证书路径/Valkey 配置硬编码；部分 TLS 校验宽松；compose 中存在过期/不可用服务；无 CI/一致性测试 | 配置外置、TLS 收紧、compose 修复、基础 CI 与端到端测试 | 阶段 3 |
@@ -31,7 +31,7 @@
 | 阶段 | 周期 | 优先级 | 主题 | 核心交付 |
 |---|---|---|---|---|
 | 阶段 1 | 约 1 个月 | 最高（P0） | 信任根、证书内嵌 ACL 与三层身份强制 | Broker 严格执行 Space 证书 ACL 与三层边界，基础协议/会话缺陷修复 |
-| 阶段 2 | 约 1 个月 | 高（P1） | 委托签名、`AUTH 0x19` 重新认证与证书生命周期 | Leaf 可临时提升权限并可回收；SpaceService 支持完整层级签发与真实鉴权 |
+| 阶段 2 | 约 1 个月 | 高（P1） | 委托签名、`AUTH 0x19` 重新认证与委托工具链 | Leaf 可临时提升权限并可回收；Intermediate 可在本地签发委托令牌 |
 | 阶段 3 | 约 1 个月 | 中（P2） | 多节点集群路由、Space 隔离与入口一致性 | 跨 Broker 按 Space 隔离与定向路由；入口路由一致、backend 动态同步 |
 | 阶段 4 | 约 1 个月 | 最低（P3） | 低优先级 backlog：协议清理、可观测性、生态、兼容认证与可选联邦 | 所有剩余低优先级事项，逐项评估后实施 |
 
@@ -73,9 +73,9 @@
 
 ---
 
-### 阶段 2（第 2 个月，高优先级）：委托签名、重新认证与证书生命周期
+### 阶段 2（第 2 个月，高优先级）：委托签名、重新认证与委托工具链
 
-**目标**：实现白皮书中 Leaf 缺少 Intermediate 私钥时的委托授权与 `AUTH 0x19` 权限刷新，并补齐证书签发服务与 Dashboard 的最小可用生命周期。
+**目标**：实现白皮书中 Leaf 缺少 Intermediate 私钥时的委托授权与 `AUTH 0x19` 权限刷新，并提供本地委托签发/使用工具（不改变 SpaceService 开放注册与只签发 Space 一级 CA 的定位）。
 
 **工作项**
 
@@ -92,17 +92,24 @@
    - 提供 Intermediate 节点签发委托令牌的参考实现/CLI（使用 Intermediate 私钥签名），以及 Leaf 请求并提交令牌的流程示例。
    - 更新 `OutTest/client_mtls` 与 `Client_Mqtt/Javascript_Client` 参考客户端，支持 `AUTH 0x19` 重新认证、委托令牌提交与错误处理。
    - 在文档中给出令牌 JSON 示例、nonce/有效期说明与安全约束。
-4. **SpaceService 与 Dashboard 证书生命周期**
-   - 扩展 `SpaceService`：在现有 `space-1st-level` 之外提供 Intermediate / Leaf 签发配置或通用层级签发接口；签发前校验扩展中 ACL 的命名空间和 schema，拒绝越权 ACL。
-   - 实现真实请求鉴权（Bearer/JWT 或 mTLS 本地通道），替代当前空实现的 `authenticateBearer`；PoW 挑战支持多进程/重启后仍安全（共享存储或限流+短期有效策略），更新 `openapi.yaml`。
-   - Dashboard 页面支持创建 Space 时编辑发布/订阅 ACL、签发 Intermediate/Leaf、导入/导出证书链、发起委托与重新认证；保持 `Dashboard/www` 静态页面可直接部署。
-   - 补充 `node:test` 与真实 `openssl` 端到端测试。
+4. **委托工具链与 SpaceService 代码清理**
+
+   > **原“证书生命周期”建议说明（已按设计澄清并撤回）**：原计划中的“Intermediate/Leaf 签发配置、ACL 签发校验、真实鉴权”三项建议不适用于本架构，原因如下：
+   > - **为什么 SpaceService 只有 `space-1st-level` 是正确的**：只有 Space 一级 CA（Top）需要由 Broker 侧受信 CA（`client-broker-inter`）签名，才能接入 Broker 的信任链。Space 二级 CA（Intermediate）由 Space Top 私钥签发、Leaf 由 Intermediate 私钥签发；这些上级 CA 私钥由 Space 所有者/各 Intermediate 节点自己保管，必须在本地签发（Dashboard `edge/leader` 已按 `remote: false` 在本地生成 openssl 命令，`browser/follower` 支持导入证书链）。若由 SpaceService 远程代签 Intermediate/Leaf，反而要求把私钥交给 SpaceService，违背私钥自持模型。Broker 侧通过验证 `T→I→L` 证书链来确认归属，不需要中心化的 SpaceService 代签。
+   > - **为什么不需要 `authenticateBearer` / 真实鉴权**：OTMC 的 Space 创建是开放注册——任何人都可以申请一个属于自己的新 Space（生成新的独立 Top 命名空间 `{T}`，不会影响其他 Space）。滥用防护由现有的一次性 PoW 完成即可，因此直接删除残留的 `authenticateBearer` 与 `allowedBearer`/`SIGN_TOKEN`。
+   > - **为什么不需要“签发时 ACL 越权校验”**：Space Top 证书定义的就是 `{T}` 这个 Space 的命名空间本身，其 ACL 天花板由 Space 所有者自行设定，不存在“越出上级 Space”的问题；而 Broker 在连接认证时已经会校验扩展的 schema 与 namespace，并在异常/越界时回退到默认 ceiling ACL。
+
+   **本阶段实际工作**：
+   - 删除 SpaceService 中的 `authenticateBearer`、`allowedBearer` 与 `SIGN_TOKEN` 残留代码，并同步更新 `openapi.yaml`、测试与 README（接口保持开放注册 + PoW）。PoW 跨进程/重启共享存储仅作为可选的运维增强，不属于鉴权需求。
+   - 提供 Intermediate 节点在本地用 Intermediate 私钥签发委托令牌的 CLI/脚本，以及 Leaf 导入证书链/委托令牌并提交 `AUTH 0x19` 的使用示例（与上方工作项 3 对齐）。
+   - Dashboard 保持现有本地生成 Intermediate/Leaf、ACL 模板编辑与证书链导入导出（`Dashboard/www` 静态页面直接部署），按需补充委托令牌生成/提交的使用指引，保持 `Dashboard/www` 可直接部署。
+   - 更新并补充相关 `node:test` 用例（例如确认不带 `Authorization` 头时凭有效 PoW 即可正常签发）。
 
 **验收标准**
 
-- 无 Intermediate 私钥的 Leaf 可获取 Intermediate 签发的短期委托令牌，通过 `AUTH 0x19` 在连接不断开的情况下获得 `{T}/{I}/#`（或更窄）临时发布权限，并在过期/断开/降级后失效。
+- 无 Intermediate 私钥的 Leaf 可获取 Intermediate 在本地签发的短期委托令牌，通过 `AUTH 0x19` 在连接不断开的情况下获得 `{T}/{I}/#`（或更窄）临时发布权限，并在过期/断开/降级后失效。
 - 伪造签名、错误 `clientId`、过期/未来时间、`scope` 越权、重复 nonce、Leaf 转委托等均被拒绝并触发正确断开/错误码。
-- `SpaceService` 能签发三层证书且无法签发越权 ACL；HTTP 接口具备真实鉴权；相关单测与端到端测试通过。
+- `SpaceService` 保持开放注册（PoW 防滥用），代码与文档中不再包含 `authenticateBearer`/`SIGN_TOKEN`；Intermediate 本地签发的委托令牌可被 Leaf 正常提交使用；相关单测与端到端测试通过。
 
 ---
 
@@ -176,6 +183,6 @@
 
 - **阶段依赖**：阶段 1 的证书解析、三层绑定与实例状态重构是阶段 2 委托令牌/重新认证的前置；阶段 2 的委托策略字段依赖阶段 1 的证书扩展 schema；阶段 3 的跨 Broker Space 隔离依赖阶段 1 的 Space 边界定义。
 - **兼容性**：现有证书可能未携带 ACL 扩展，阶段 1 应保留“缺省时默认订阅 `{T}/#`”的兼容行为；ACL 扩展 schema 需要版本号与迁移说明。
-- **安全回归**：收紧 TLS 校验和 HTTP 鉴权前需提供部署配置示例，避免现有环境升级后不可用。
+- **安全回归**：收紧 MQTT 接入链路 TLS 校验前需提供部署配置示例，避免现有环境升级后不可用（SpaceService HTTP 接口保持开放注册，不引入鉴权变更）。
 - **性能**：跨 Broker 定向路由与文件热刷新需补充并发/压力测试，避免广播风暴和频繁 HAProxy reload。
 - **非目标提醒**：不实现公共 Broker/Valkey 托管、不提供公共 SLA、不支持所有权转移/密钥恢复、不追求大规模物联网；这些不作为计划交付项。

@@ -56,14 +56,8 @@ export const PROFILE = {
     caName: 'client-broker-inter',
     cnPattern: /^OTMC-Client_Intermediate_4_Space_1st_level_Cert$/,
     extFile: 'client-space-top.ext',
-    allowedBearer: process.env.SIGN_TOKEN, // 生产环境请改用 JWT + 审计
   },
 };
-
-// 简单令牌鉴权（生产请替换为 OIDC / mTLS）
-function authenticateBearer(req, res, next) {
-  next();
-}
 
 /**
  * Build the signing app.
@@ -176,7 +170,7 @@ export function createApp({
     });
   });
 
-  app.post('/sign/client/space-1st-level', authenticateBearer, async (req, res) => {
+  app.post('/sign/client/space-1st-level', async (req, res) => {
     const { csr, profile } = req.body || {};
     console.log('csr:=<', csr, '>');
 
@@ -262,7 +256,7 @@ export function createApp({
         const nb = (info.match(/notBefore=(.+)/) || [])[1] || '';
         const na = (info.match(/notAfter=(.+)/) || [])[1] || '';
 
-        // TODO: 审计日志（token 主体、CSR 指纹、serial、IP、时间）
+        // TODO: 审计日志（CSR 指纹、serial、IP、时间）
 
         response = {
           status: 200,
@@ -296,7 +290,7 @@ export function createApp({
     const ip = req.ip || req.socket?.remoteAddress || '-';
     console.warn(
       `[unhandled] ${new Date().toISOString()} ${req.method} ${req.originalUrl} ` +
-      `ip=${ip} auth=${req.get('authorization') ? 'yes' : 'no'}`
+      `ip=${ip}`
     );
     res.status(404).json({ error: 'not found' });
   });

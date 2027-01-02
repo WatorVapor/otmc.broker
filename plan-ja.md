@@ -20,7 +20,7 @@
 | 三層バインディングと Space 分離 | 最深部 3 ハッシュを使うのみで Top/Intermediate/Leaf の対応と Space 境界を明示検証しない | `T→I→L` バインディングと Space 名前空間境界を厳密検証 | フェーズ 1 |
 | セッション状態とマッチングの正確性 | 完全一致購読があるとワイルドカード購読者に届かない、重複ワイルドカードで重複配信、モジュール共有 Map、パーサに `protocolVersion: 5` なし | 正しい MQTT ワイルドカード照合、重複排除、インスタンス分離、単独 `AUTH` 解析 | フェーズ 1 |
 | 委任署名と再認証 | 委任トークンなし、`AUTH 0x19 Re-authenticate` の ACL 更新なし | 委任トークン検証、期限付き一時 ACL、再認証フロー | フェーズ 2 |
-| 証明書ライフサイクル | `SpaceService` は `space-1st-level` のみ、`authenticateBearer` は空実装 | Intermediate/Leaf 署名プロファイル、署名時 ACL 検証、実認証 | フェーズ 2 |
+| 委任ツールと SpaceService の整理 | `SpaceService` が `space-1st-level`（Space Top）のみ署名するのは設計通り。不要な `authenticateBearer`/`SIGN_TOKEN` が残存し、Intermediate によるローカル委任発行ツールが不足 | Bearer 残存コードを削除（オープン登録 + PoW の乱用防止を維持）；ローカル委任発行・提出ツールを整備 | フェーズ 2 |
 | クロス Broker ルーティングと分離 | 全メッセージを単一グローバルチャネルへブロードキャスト、Space 分離なし、リモート購読表未使用 | Space 分離チャネル／選択的ルーティング、Space 間ゼロ漏洩 | フェーズ 3 |
 | 入口の一貫性 | HAProxy と `WebSocket_Gate` の backend 選択ハッシュ対象が異なる、WebSocket ゲートは起動時に一度だけ backend を読み再起動が必要 | Space Top ハッシュによるルーティング統一、backend 動的更新 | フェーズ 3 |
 | 運用と設定 | ホスト・証明書パス・Valkey 設定がハードコード、一部 TLS 検証が緩い、compose に廃止/故障サービス、CI/適合テストなし | 設定の外部化、TLS 強化、compose 修正、基本 CI と E2E テスト | フェーズ 3 |
@@ -31,7 +31,7 @@
 | フェーズ | 期間 | 優先度 | テーマ | 主要成果 |
 |---|---|---|---|---|
 | フェーズ 1 | 約 1 か月 | 最高（P0） | 信頼の根、証明書内蔵 ACL、三層アイデンティティ強制 | Broker が Space 証明書 ACL と三層境界を厳密に強制し、基礎プロトコル/セッションの欠陥を修正 |
-| フェーズ 2 | 約 1 か月 | 高（P1） | 委任署名、`AUTH 0x19` 再認証、証明書ライフサイクル | Leaf の一時権限昇格と失効、SpaceService の完全な階層署名と実認証 |
+| フェーズ 2 | 約 1 か月 | 高（P1） | 委任署名、`AUTH 0x19` 再認証、委任ツールチェーン | Leaf の一時権限昇格と失効、Intermediate がローカルで委任トークンを発行可能 |
 | フェーズ 3 | 約 1 か月 | 中（P2） | マルチノードクラスタルーティング、Space 分離、入口整合性 | クロス Broker の Space 分離と選択的ルーティング、入口ルーティング統一、backend 動的同期 |
 | フェーズ 4 | 約 1 か月 | 最低（P3） | 低優先バックログ：プロトコル整理、可観測性、エコシステム、互換認証、任意連携 | 残るすべての低優先作業を個別に評価して実施 |
 
@@ -73,9 +73,9 @@
 
 ---
 
-### フェーズ 2（2 か月目、高優先度）：委任署名、再認証、証明書ライフサイクル
+### フェーズ 2（2 か月目、高優先度）：委任署名、再認証、委任ツールチェーン
 
-**目標**：Leaf が Intermediate 秘密鍵を持たない場合の委任認可と `AUTH 0x19` による権限更新を実装し、証明書発行サービスと Dashboard の最小ライフサイクルを完成させる。
+**目標**：Leaf が Intermediate 秘密鍵を持たない場合の委任認可と `AUTH 0x19` による権限更新を実装し、ローカル委任の発行・利用ツールを提供する（SpaceService のオープン登録と Space 一級 CA のみの署名方針は変更しない）。
 
 **作業項目**
 
@@ -92,17 +92,24 @@
    - Intermediate ノードが委任トークンを発行する参照実装/CLI（Intermediate 秘密鍵で署名）と、Leaf が要求・提出するフロー例を提供する。
    - `OutTest/client_mtls` と `Client_Mqtt/Javascript_Client` の参照クライアントを `AUTH 0x19`、委任トークン提出、エラー処理に対応させる。
    - トークン JSON 例、nonce/有効期限、セキュリティ制約をドキュメント化する。
-4. **SpaceService と Dashboard の証明書ライフサイクル**
-   - `SpaceService` を拡張し、`space-1st-level` に加えて Intermediate / Leaf 署名プロファイルまたは汎用階層署名 API を提供する。署名前に拡張 ACL の名前空間とスキーマを検証し、権限昇格 ACL を拒否する。
-   - 空実装の `authenticateBearer` を置き換え、実際のリクエスト認証（Bearer/JWT または mTLS ローカルチャネル）を実装する。PoW チャレンジをマルチプロセス/再起動後も安全にする（共有ストレージ、またはレート制限+短期 TTL）。`openapi.yaml` を更新する。
-   - Dashboard で Space 作成時の pub/sub ACL 編集、Intermediate/Leaf 署名、チェーンのインポート/エクスポート、委任と再認証の開始に対応する。`Dashboard/www` は静的ページとして直接デプロイ可能なまま維持する。
-   - `node:test` と実 `openssl` の E2E テストを追加する。
+4. **委任ツールチェーンと SpaceService の整理**
+
+   > **撤回した「証明書ライフサイクル」提案の説明**：
+   > - **SpaceService が `space-1st-level` のみで正しい理由**：Broker が信頼する CA（`client-broker-inter`）で署名が必要なのは Space 一級 CA（Top）だけである。Intermediate は Top の秘密鍵で、Leaf は Intermediate の秘密鍵で発行する。これらの親 CA 秘密鍵は Space 所有者 / Intermediate ノード自身が保管し、ローカルで署名する（Dashboard `edge/leader` は `remote: false` でローカルに openssl コマンドを生成）。SpaceService が代行署名すると秘密鍵の預託が必要になり、私鍵自持モデルに反する。階層の帰属は Broker が `T→I→L` 証明書チェーンを検証して確認する。
+   > - **認証ではなくオープン登録の理由**：誰でも自分専用の独立した `{T}` 名前空間を持つ新しい Space を作成できるため、他の Space に影響しない。乱用防止は既存の使い捨て PoW で十分なので、空実装の `authenticateBearer` と `allowedBearer`/`SIGN_TOKEN` を追加ではなく削除する。
+   > - **署名時の「権限昇格 ACL」拒否が不要な理由**：Space Top 証明書は `{T}` 名前空間そのものを定義し、その ACL 上限は Space 所有者が決めるため「上位 Space の範囲外」という概念がない。スキーマと namespace の検証は Broker が接続時に行い、不正な場合は既定 ceiling ACL にフォールバックする。
+
+   **このフェーズの実作業**：
+   - SpaceService から `authenticateBearer`、`allowedBearer`、`SIGN_TOKEN` の残存コードを削除し、`openapi.yaml`・テスト・README を更新する（オープン登録 + PoW を維持）。PoW の複数プロセス/再起動間の共有は任意の運用強化であり、認証要件ではない。
+   - Intermediate が Intermediate 秘密鍵でローカルに委任トークンを発行する CLI/スクリプトと、Leaf が証明書チェーン・トークンを取り込んで `AUTH 0x19` を送信するフロー例を提供する（作業項目 3 と整合）。
+   - Dashboard の既存のローカル Intermediate/Leaf 生成、ACL テンプレート編集、チェーンのインポート/エクスポートを維持し、`Dashboard/www` を静的ページとして直接デプロイ可能なままにする。
+   - 関連する `node:test` 用例を更新・追加する（例：`Authorization` ヘッダーなしでも有効な PoW があれば発行できることを確認）。
 
 **合格基準**
 
-- Intermediate 秘密鍵を持たない Leaf が Intermediate 署名の短期委任トークンを取得し、`AUTH 0x19` で接続を切らずに `{T}/{I}/#`（またはより狭い）一時公開権限を得て、期限切れ/切断/ダウングレードで失効する。
+- Intermediate 秘密鍵を持たない Leaf が Intermediate ローカル署名の短期委任トークンを取得し、`AUTH 0x19` で接続を切らずに `{T}/{I}/#`（またはより狭い）一時公開権限を得て、期限切れ/切断/ダウングレードで失効する。
 - 署名偽造、誤った `clientId`、期限切れ/未来時刻、scope 昇格、nonce 再利用、Leaf からの再委任は適切な切断/エラーコードで拒否される。
-- `SpaceService` は三層証明書を署名でき、権限昇格 ACL を署名できない。HTTP API に実認証があり、単体・E2E テストが通る。
+- `SpaceService` はオープン登録（PoW による乱用防止）を維持し、コードとドキュメントに `authenticateBearer`/`SIGN_TOKEN` が残っていない。ローカルで Intermediate が署名した委任トークンを Leaf が `AUTH 0x19` で正常に提出できる。単体・E2E テストが通る。
 
 ---
 
@@ -176,6 +183,6 @@
 
 - **フェーズ依存**：フェーズ 1 の証明書解析・三層バインディング・インスタンス状態のリファクタリングはフェーズ 2 の委任/再認証の前提。フェーズ 1 の拡張スキーマがフェーズ 2 の委任ポリシーフィールドを支える。フェーズ 3 のクロス Broker Space 分離はフェーズ 1 の Space 境界定義に依存する。
 - **互換性**：既存証明書は ACL 拡張を持たない可能性があるため、フェーズ 1 は既定購読 `{T}/#` のフォールバックを維持する。ACL 拡張スキーマにはバージョンと移行手順が必要。
-- **セキュリティ回帰**：TLS 検証や HTTP 認証を厳格化する前にデプロイ設定例を用意し、既存環境がアップグレード後に使えなくならないようにする。
+- **セキュリティ回帰**：MQTT 接続経路の TLS 検証を強化する前にデプロイ設定例を用意し、既存環境がアップグレード後に使えなくならないようにする（SpaceService の HTTP はオープン登録のまま認証変更なし）。
 - **性能**：クロス Broker の選択的ルーティングとファイルホット更新は、ブロードキャストストームや頻繁な HAProxy reload を避けるため並行/負荷テストが必要。
 - **非目標の再確認**：公共 Broker/Valkey のホスティング、公共 SLA、所有権移転/鍵復旧、大規模 IoT は計画の成果物としない。

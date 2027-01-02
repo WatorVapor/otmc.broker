@@ -393,7 +393,8 @@ The root compose `valkey` service is stale: its bind source
   `/var/run/otmc/websocket.mqtt.sock`. `OTMC_DUMP_CERTS=1` enables verbose
   certificate dumps.
 - `Dashboard/SpaceService` hardcodes `/usr/local/etc/certs/client_cert` and
-  `/var/run/otmc`; `SIGN_TOKEN` is unused.
+  `/var/run/otmc`; the signing API is open for anyone to register a Space and
+  is protected against abuse by PoW (no Bearer token is required).
 - The `config.mqtt` address is what other nodes dial on `:18883`, so it must be
   reachable from the other nodes.
 
@@ -443,7 +444,9 @@ dashboard URL has no port and relies on external DNS/reverse-proxy mapping.
 dashboard helper this is host `/dev/shm/otmc-dashboard`. Dashboard nginx
 proxies `/api/v1/space/*` to it after stripping `/api/v1/space`.
 
-- Only the `space-1st-level` profile exists.
+- Only the `space-1st-level` profile exists (Space Top CA signed by
+  `client-broker-inter`). Intermediate/Leaf certificates are signed locally
+  by their parent CA private keys held by the Space owner, not by SpaceService.
 - The CSR CN must match
   `^OTMC-Client_Intermediate_4_Space_1st_level_Cert$`.
 - It signs with `client_cert/client-broker-inter.{crt,key}` and
@@ -458,8 +461,8 @@ proxies `/api/v1/space/*` to it after stripping `/api/v1/space`.
   bits; the browser leader setup page solves this automatically.
 - Per-request work directories are named by the CSR SHA-256 and temporary
   CSR/cert/ext files are removed afterward.
-- `authenticateBearer` is currently a no-op and `SIGN_TOKEN` is unused, so the
-  HTTP API has no real authentication.
+- The HTTP API intentionally has no authentication (`authenticateBearer` and
+  `SIGN_TOKEN` have been removed): anyone may create a Space, protected by PoW.
 
 ## Known limitations
 
@@ -528,8 +531,8 @@ Dashboard / SpaceService:
 - PoW challenges are stored in an in-memory per-process map; a restart drops
   outstanding challenges and multiple SpaceService processes would not share
   them.
-- `authenticateBearer` is a no-op and `SIGN_TOKEN` is unused; do not expose the
-  signing API beyond the local nginx. PoW is abuse protection, not authentication.
+- Registration is intentionally open without Bearer auth; PoW is the anti-abuse
+  mechanism. PoW challenges are stored in process memory (see above).
 - `npm run dev` and `server.mjs` remove the socket path before listening; a
   crash can leave a stale socket until the next start.
 - The nginx container needs `/watorvapor/ecdsa-cert/certbot/etc` on the host.

@@ -259,7 +259,7 @@ test('removes the temporary CSR and certificate after a successful request', asy
   assert.equal(await exists(path.join(runDir, 'response_temp.crt')), false);
 });
 
-test('accepts requests without an Authorization header (bearer check is a no-op)', async () => {
+test('accepts requests without an Authorization header (open registration with PoW)', async () => {
   const { clientRoot, tempDir } = await makeWorkspace();
   const { base } = await startApp({ clientRoot, tempDir });
 
