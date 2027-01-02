@@ -161,3 +161,10 @@ opencode run "
  update plan*.md mark P0 fixed day as today.
 "
 ```
+
+## 20270102
+```bash
+opencode run "
+无委托令牌、无 AUTH 0x19 Re-authenticate 权限刷新 修改这个问题。 问题修改方案 委托令牌校验、临时 ACL 与过期回收、重新认证流程
+"
+```

@@ -338,7 +338,9 @@ test('real chain: challenge nonce is consumed and replay is rejected', { skip },
 
     socket.writes.length = 0;
     const replay = sendAuth(session, socket, customChain, challenges);
-    assert.equal(replay.cmd, 'connack');
+    // After initial auth, a replayed cert-auth packet is handled as a post-auth
+    // refresh attempt and fails with DISCONNECT (not CONNACK).
+    assert.equal(replay.cmd, 'disconnect');
     assert.equal(replay.reasonCode, 0x87);
     assert.equal(socket.ended, true);
 });

@@ -18,6 +18,7 @@ const MQTT_5_OPTION = {
   protocolVersion: 5
 };
 const MQTT_5_REASON_CODE_CONTINUE_AUTH = 0x18;
+const MQTT_5_REASON_CODE_RE_AUTHENTICATE = 0x19;
 const MQTT_5_REASON_CODE_SUCCESS = 0x00;
 const MQTT_5_REASON_CODE_NO_SUBSCRIPTION_EXISTED = 0x11;
 const MQTT_5_REASON_CODE_NOT_AUTHORIZED = 0x87;
@@ -29,6 +30,8 @@ const MQTT_5_REASON_CODE_UNSPECIFIED_ERROR = 0x80;
 const SUPPORTED_QOS = 0;
 
 const CLIENT_ID_BYTE_LENGTH = 8;
+const DEFAULT_DELEGATION_MAX_TTL_SECONDS = 300;
+const MAX_DELEGATION_TOKEN_BYTES = 64 * 1024;
 
 
 class ClientSession {
@@ -88,6 +91,7 @@ class ClientSession {
       this.internal.collect.removeChallenge(clientId);
       this.internal.acl.removeAcl(clientId);
       this.internal.access.delete(clientId);
+      this.internal.collect.removeAccess(clientId);
       const removedTopics = this.internal.topics.removeClient(clientId);
       if (removedTopics && removedTopics.length > 0) {
         brokerPubSub.publishDisconnect(clientId);
@@ -123,6 +127,7 @@ class ClientSessionInternal {
     const clientIdBroker = `${fromClientId}_broker_${crypto.randomBytes(CLIENT_ID_BYTE_LENGTH).toString('base64url')}`;
     console.log('ClientSessionInternal:handleConnect:clientId=<', clientIdBroker, '>');
     socket.clientId = clientIdBroker;
+    socket.authenticated = false;
     this.collect.addClient(clientIdBroker, client);
 
 
@@ -130,23 +135,7 @@ class ClientSessionInternal {
       console.log('ClientSessionInternal:handleConnect:packet.properties.userProperties=<', packet.properties.userProperties, '>');
     }
 
-    const challenge = crypto.randomBytes(32).toString('base64');
-    console.log('ClientSessionInternal:handleConnect:challenge=<', challenge, '>');
-    this.collect.addChallenge(clientIdBroker, challenge);
-
-    const responsePacketObj = {
-      cmd: 'auth',
-      reasonCode: MQTT_5_REASON_CODE_CONTINUE_AUTH,
-      properties: {
-        authenticationMethod: 'certchain',
-        authenticationData: challenge
-      }
-    };
-
-    console.log('ClientSessionInternal:handleConnect:responsePacketObj=<', responsePacketObj, '>');
-    const authPacket = mqttPacket.generate(responsePacketObj, MQTT_5_OPTION);
-    console.log('ClientSessionInternal:handleConnect:authPacket=<', authPacket, '>');
-    socket.write(authPacket);
+    this.sendContinueAuthChallenge(socket, 'connect');
   }
 
   handleAuth(socket, packet) {
@@ -166,18 +155,17 @@ class ClientSessionInternal {
 
   handleAuthWithChallenge(socket, packet) {
     console.log('ClientSessionInternal:handleAuth:packet=<', packet, '>');
-
     const props = packet.properties || {};
     if (props.authenticationMethod !== 'certchain') {
       console.log('ClientSessionInternal:handleAuth:unsupported authenticationMethod:', props.authenticationMethod);
-      this.sendConnack(socket, MQTT_5_REASON_CODE_NOT_AUTHORIZED);
+      this.failAuth(socket, packet, MQTT_5_REASON_CODE_NOT_AUTHORIZED, 'Bad authentication method');
       return;
     }
 
     const rawAuthData = props.authenticationData;
     if (!rawAuthData) {
       console.log('ClientSessionInternal:handleAuth:missing authenticationData');
-      this.sendConnack(socket, MQTT_5_REASON_CODE_NOT_AUTHORIZED);
+      this.failAuth(socket, packet, MQTT_5_REASON_CODE_NOT_AUTHORIZED, 'Missing authentication data');
       return;
     }
 
@@ -190,18 +178,41 @@ class ClientSessionInternal {
       authDataStr = String(rawAuthData);
     }
 
-    console.log('ClientSessionInternal:handleAuth:authData=<', authDataStr, '>');
-
     let authDataJson;
     try {
       authDataJson = JSON.parse(authDataStr);
     } catch (error) {
       console.log('ClientSessionInternal:handleAuth:invalid authData JSON:', error.message);
-      this.sendConnack(socket, MQTT_5_REASON_CODE_NOT_AUTHORIZED);
+      this.failAuth(socket, packet, MQTT_5_REASON_CODE_NOT_AUTHORIZED, 'Invalid authentication data');
       return;
     }
     console.log('ClientSessionInternal:handleAuth:authDataJson=<', authDataJson, '>');
 
+    // Re-authentication (AUTH 0x19) can refresh permissions using a validated
+    // delegation token without requiring the original certificate proof again.
+    if (packet.reasonCode === MQTT_5_REASON_CODE_RE_AUTHENTICATE) {
+      if (!socket.authenticated) {
+        console.log('ClientSessionInternal:handleAuth:reauth before initial auth completed');
+        this.failAuth(socket, packet, MQTT_5_REASON_CODE_NOT_AUTHORIZED, 'Re-authentication not allowed');
+        return;
+      }
+      this.handleDelegationRefresh(socket, packet, authDataJson);
+      return;
+    }
+
+    // After a session is authenticated, 0x18 is treated as a delegation
+    // refresh attempt (not an initial cert auth). Clients that need a new
+    // challenge-based cert auth must reconnect.
+    if (socket.authenticated) {
+      console.log('ClientSessionInternal:handleAuth:auth on authenticated session, treating as delegation refresh');
+      this.handleDelegationRefresh(socket, packet, authDataJson);
+      return;
+    }
+
+    this.handleInitialCertAuth(socket, packet, authDataJson);
+  }
+
+  handleInitialCertAuth(socket, packet, authDataJson) {
     const clientCert =
       authDataJson.cert ||
       authDataJson.certificate ||
@@ -217,7 +228,7 @@ class ClientSessionInternal {
 
     if (!isValid) {
       console.log('ClientSessionInternal:handleAuth:Invalid certificate chain');
-      this.sendConnack(socket, MQTT_5_REASON_CODE_NOT_AUTHORIZED);
+      this.failAuth(socket, packet, MQTT_5_REASON_CODE_NOT_AUTHORIZED, 'Invalid certificate chain');
       return;
     }
 
@@ -248,13 +259,13 @@ class ClientSessionInternal {
       }
     } catch (error) {
       console.error('ClientSessionInternal:handleAuth:invalid certificate chain binding:', error);
-      this.sendConnack(socket, MQTT_5_REASON_CODE_NOT_AUTHORIZED);
+      this.failAuth(socket, packet, MQTT_5_REASON_CODE_NOT_AUTHORIZED, 'Invalid certificate binding');
       return;
     }
 
     if (!Array.isArray(authDataJson.challenges) || authDataJson.challenges.length === 0) {
       console.log('ClientSessionInternal:handleAuth:missing challenges');
-      this.sendConnack(socket, MQTT_5_REASON_CODE_NOT_AUTHORIZED);
+      this.failAuth(socket, packet, MQTT_5_REASON_CODE_NOT_AUTHORIZED, 'Missing challenges');
       return;
     }
 
@@ -263,7 +274,7 @@ class ClientSessionInternal {
     const verifiedCount = challengeHash instanceof Set ? challengeHash.size : 0;
     if (verifiedCount === 0) {
       console.log('ClientSessionInternal:handleAuth:Signature verification failed');
-      this.sendConnack(socket, MQTT_5_REASON_CODE_NOT_AUTHORIZED);
+      this.failAuth(socket, packet, MQTT_5_REASON_CODE_NOT_AUTHORIZED, 'Signature verification failed');
       return;
     }
     let embeddedAcl = null;
@@ -281,7 +292,7 @@ class ClientSessionInternal {
       }
     } catch (error) {
       console.error('ClientSessionInternal:handleAuth:failed to resolve default ACL:', error);
-      this.sendConnack(socket, MQTT_5_REASON_CODE_NOT_AUTHORIZED);
+      this.failAuth(socket, packet, MQTT_5_REASON_CODE_NOT_AUTHORIZED, 'ACL resolution failed');
       return;
     }
 
@@ -291,27 +302,11 @@ class ClientSessionInternal {
       effective = buildEffectiveAclConfig(baseAcl, embeddedAcl, spaceBinding);
     } catch (error) {
       console.error('ClientSessionInternal:handleAuth:failed to build ACL:', error);
-      this.sendConnack(socket, MQTT_5_REASON_CODE_NOT_AUTHORIZED);
+      this.failAuth(socket, packet, MQTT_5_REASON_CODE_NOT_AUTHORIZED, 'ACL build failed');
       return;
     }
-    const aclConfig = effective.aclConfig;
-    const policy = effective.policy;
 
-    const properties = {
-      maximumQoS: SUPPORTED_QOS,
-      retainAvailable: false,
-      userProperties: {
-        acl: JSON.stringify(aclConfig)
-      }
-    };
-    this.acl.addAcl(socket.clientId, aclConfig);
-    if (policy) {
-      this.access.set(socket.clientId, policy);
-    } else {
-      this.access.delete(socket.clientId);
-    }
-    console.log('ClientSessionInternal:handleAuth:properties=<', properties, '>');
-    this.sendConnack(socket, MQTT_5_REASON_CODE_SUCCESS, properties, false);
+    this.applyEffectiveAccess(socket, effective, { source: 'cert', reasonCode: packet.reasonCode });
   }
 
   sendConnack(socket, reasonCode,properties = {}, endSocket = true) {
@@ -330,7 +325,273 @@ class ClientSessionInternal {
     }
   }
 
+  sendAuth(socket, reasonCode, properties = {}, endSocket = false) {
+    const authPacketObj = {
+      cmd: 'auth',
+      reasonCode,
+      properties,
+    };
+    console.log('ClientSessionInternal:sendAuth:authPacketObj=<', authPacketObj, '>');
+    socket.write(mqttPacket.generate(authPacketObj, MQTT_5_OPTION));
+    if (endSocket) {
+      socket.end();
+    }
+  }
+
+  failAuth(socket, packet, reasonCode, reasonString) {
+    const props = reasonString ? { reasonString } : {};
+    if (socket.authenticated) {
+      // MQTT 5: failure during re-authentication uses DISCONNECT, not CONNACK.
+      this.sendDisconnect(socket, reasonCode, props);
+      return;
+    }
+    this.sendConnack(socket, reasonCode, props, true);
+  }
+
+  sendDisconnect(socket, reasonCode, properties = {}) {
+    const disconnectObj = {
+      cmd: 'disconnect',
+      reasonCode,
+      properties,
+    };
+    console.log('ClientSessionInternal:sendDisconnect:disconnectObj=<', disconnectObj, '>');
+    try {
+      socket.write(mqttPacket.generate(disconnectObj, MQTT_5_OPTION));
+    } catch (error) {
+      console.error('ClientSessionInternal:sendDisconnect:write failed:', error);
+    }
+    socket.end();
+  }
+
+  sendContinueAuthChallenge(socket, source = 'connect') {
+    const challenge = crypto.randomBytes(32).toString('base64');
+    console.log('ClientSessionInternal:sendContinueAuthChallenge:challenge=<', challenge, '>, source=<', source, '>');
+    this.collect.addChallenge(socket.clientId, challenge);
+
+    const responsePacketObj = {
+      cmd: 'auth',
+      reasonCode: MQTT_5_REASON_CODE_CONTINUE_AUTH,
+      properties: {
+        authenticationMethod: 'certchain',
+        authenticationData: challenge
+      }
+    };
+    socket.write(mqttPacket.generate(responsePacketObj, MQTT_5_OPTION));
+  }
+
+  applyEffectiveAccess(socket, effective, { source = 'cert', reasonCode = MQTT_5_REASON_CODE_SUCCESS } = {}) {
+    const aclConfig = effective.aclConfig;
+    const policy = effective.policy;
+    const properties = {
+      maximumQoS: SUPPORTED_QOS,
+      retainAvailable: false,
+      userProperties: {
+        acl: JSON.stringify(aclConfig),
+        aclSource: source,
+      }
+    };
+
+    this.acl.addAcl(socket.clientId, aclConfig);
+    if (policy) {
+      this.access.set(socket.clientId, policy);
+      this.collect.setAccess(socket.clientId, policy);
+    } else {
+      this.access.delete(socket.clientId);
+      this.collect.removeAccess(socket.clientId);
+    }
+    socket.authenticated = true;
+    socket.authSpaceBinding = effective.spaceBinding || null;
+    socket.authSource = source;
+
+    if (source === 'delegation' && socket.authenticated) {
+      // Re-auth refresh success: respond with AUTH success.
+      this.sendAuth(socket, MQTT_5_REASON_CODE_SUCCESS, properties, false);
+      console.log('ClientSessionInternal:applyEffectiveAccess:delegation refresh applied for', socket.clientId);
+      return;
+    }
+
+    this.sendConnack(socket, MQTT_5_REASON_CODE_SUCCESS, properties, false);
+    console.log('ClientSessionInternal:applyEffectiveAccess:initial auth applied for', socket.clientId);
+  }
+
+  handleDelegationRefresh(socket, packet, authDataJson) {
+    const policy = this.access.get(socket.clientId);
+    if (!policy) {
+      console.log('ClientSessionInternal:handleDelegationRefresh:no existing policy');
+      this.failAuth(socket, packet, MQTT_5_REASON_CODE_NOT_AUTHORIZED, 'No active session policy');
+      return;
+    }
+    if (!policy.delegation || policy.delegation.allowed !== true) {
+      console.log('ClientSessionInternal:handleDelegationRefresh:delegation not allowed by certificate policy');
+      this.failAuth(socket, packet, MQTT_5_REASON_CODE_NOT_AUTHORIZED, 'Delegation not allowed');
+      return;
+    }
+
+    const token = this.extractDelegationToken(authDataJson);
+    if (!token) {
+      this.failAuth(socket, packet, MQTT_5_REASON_CODE_NOT_AUTHORIZED, 'Missing delegation token');
+      return;
+    }
+
+    let parsed;
+    try {
+      parsed = this.parseAndValidateDelegationToken(token, policy, socket);
+    } catch (error) {
+      console.error('ClientSessionInternal:handleDelegationRefresh:invalid token:', error.message);
+      this.failAuth(socket, packet, MQTT_5_REASON_CODE_NOT_AUTHORIZED, error.message || 'Invalid delegation token');
+      return;
+    }
+
+    let effective;
+    try {
+      effective = buildEffectiveAclConfigFromPolicy(policy, parsed, policy.spaceBinding || socket.authSpaceBinding);
+    } catch (error) {
+      console.error('ClientSessionInternal:handleDelegationRefresh:failed to apply delegation:', error);
+      this.failAuth(socket, packet, MQTT_5_REASON_CODE_NOT_AUTHORIZED, 'Delegation rejected');
+      return;
+    }
+
+    this.applyEffectiveAccess(socket, effective, { source: 'delegation', reasonCode: packet.reasonCode });
+  }
+
+  extractDelegationToken(authDataJson) {
+    const candidates = [
+      authDataJson.delegationToken,
+      authDataJson.delegation_token,
+      authDataJson.token,
+      authDataJson.delegation && authDataJson.delegation.token,
+      authDataJson.auth && authDataJson.auth.token,
+      authDataJson.data && authDataJson.data.token,
+    ];
+    for (const value of candidates) {
+      if (typeof value === 'string' && value.trim().length > 0) {
+        return value.trim();
+      }
+      if (value && typeof value === 'object') {
+        // Allow embedding the token object directly.
+        return JSON.stringify(value);
+      }
+    }
+
+    // Fallback: the AUTH payload itself may be the delegation token.
+    const looksLikeToken = (
+      authDataJson &&
+      typeof authDataJson === 'object' &&
+      (authDataJson.exp !== undefined || authDataJson.ttlSeconds !== undefined || authDataJson.ttl_seconds !== undefined ||
+        authDataJson.pub !== undefined || authDataJson.publish !== undefined || authDataJson.subFilters !== undefined ||
+        authDataJson.subscribe !== undefined || authDataJson.subscriptions !== undefined)
+    );
+    if (looksLikeToken) {
+      return JSON.stringify(authDataJson);
+    }
+    return null;
+  }
+
+  parseAndValidateDelegationToken(token, policy, socket) {
+    let tokenStr = token;
+    if (typeof tokenStr !== 'string') {
+      tokenStr = JSON.stringify(tokenStr);
+    }
+    if (Buffer.byteLength(tokenStr, 'utf8') > MAX_DELEGATION_TOKEN_BYTES) {
+      throw new Error('Delegation token too large');
+    }
+
+    let parsed = null;
+    // Accept JSON token or base64url/base64-encoded JSON token.
+    try {
+      parsed = JSON.parse(tokenStr);
+    } catch {
+      try {
+        const maybeB64 = tokenStr.replace(/-/g, '+').replace(/_/g, '/');
+        const padded = maybeB64 + '='.repeat((4 - (maybeB64.length % 4)) % 4);
+        const decoded = Buffer.from(padded, 'base64').toString('utf8');
+        parsed = JSON.parse(decoded);
+      } catch (error) {
+        throw new Error('Delegation token is not valid JSON');
+      }
+    }
+
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('Delegation token must be a JSON object');
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const space = parsed.space || parsed.namespace || parsed.T || parsed.top;
+    if (space && space !== policy.namespace) {
+      throw new Error('Delegation token space mismatch');
+    }
+
+    // Optional subject binding: if present, must match the current session.
+    // Do NOT use `sub` here because MQTT/JWT-style payloads may use `sub` for subscribe filters.
+    const subject = parsed.subject || parsed.clientId || parsed.client_id;
+    if (subject && subject !== socket.clientId) {
+      throw new Error('Delegation token subject mismatch');
+    }
+
+    const nbf = parseEpochSeconds(parsed.nbf ?? parsed.notBefore);
+    if (nbf !== null && nowSec < nbf) {
+      throw new Error('Delegation token not yet valid');
+    }
+
+    let exp = parseEpochSeconds(parsed.exp ?? parsed.expiresAt ?? parsed.expires_at);
+    const iat = parseEpochSeconds(parsed.iat ?? parsed.issuedAt ?? parsed.issued_at);
+    const rawTtl = parsed.ttlSeconds ?? parsed.ttl_seconds;
+    let ttlSeconds = null;
+
+    if (rawTtl !== undefined && rawTtl !== null) {
+      if (!Number.isInteger(rawTtl) || rawTtl <= 0) {
+        throw new Error('Delegation token ttlSeconds must be a positive integer');
+      }
+      ttlSeconds = rawTtl;
+      if (exp === null && iat !== null) {
+        exp = iat + rawTtl;
+      }
+      if (exp === null) {
+        // No absolute expiry provided; derive a bounded expiry from now.
+        exp = nowSec + rawTtl;
+      }
+    }
+
+    if (exp !== null && nowSec >= exp) {
+      throw new Error('Delegation token expired');
+    }
+    if (exp !== null) {
+      ttlSeconds = exp - nowSec;
+    }
+
+    // Temporary ACL must be bounded.
+    const maxTtl = (policy.delegation && Number.isInteger(policy.delegation.maxTtlSeconds))
+      ? policy.delegation.maxTtlSeconds
+      : DEFAULT_DELEGATION_MAX_TTL_SECONDS;
+    if (exp === null) {
+      throw new Error('Delegation token must include exp or ttlSeconds');
+    }
+    if (ttlSeconds !== null && ttlSeconds > maxTtl + 1) {
+      throw new Error('Delegation token TTL exceeds certificate policy');
+    }
+
+    const pub = normalizeFilterList(parsed.pub ?? parsed.publish ?? (parsed.acl && parsed.acl.pub));
+    let subCandidate = parsed.subFilters ?? parsed.subscribe ?? parsed.subscriptions ?? parsed.subs ?? (parsed.acl && parsed.acl.sub);
+    if (subCandidate === undefined && parsed.sub !== undefined) {
+      // Disambiguate: JWT-style `sub` subject is a plain string; MQTT filter lists are arrays
+      // or strings that look like topic filters.
+      if (Array.isArray(parsed.sub) || (typeof parsed.sub === 'string' && /[\/#+]/.test(parsed.sub))) {
+        subCandidate = parsed.sub;
+      }
+    }
+    const sub = normalizeFilterList(subCandidate);
+
+    if (pub.length === 0 && sub.length === 0) {
+      throw new Error('Delegation token must include pub and/or sub filters');
+    }
+
+    return { pub, sub, exp, nbf, iat, raw: parsed };
+  }
+
   handleSubscribe(socket, packet) {
+    if (this.reapExpiredDelegation(socket)) {
+      return;
+    }
     const granted = [];
     const policy = this.access.get(socket.clientId);
     const acl = this.acl.getAcl(socket.clientId) || [];
@@ -339,6 +600,7 @@ class ClientSessionInternal {
       console.log('ClientSessionInternal:handleSubscribe:sub=<', sub, '>');
       let allowed;
       if (policy) {
+        // For delegation-refreshed policies, `sub` is already the effective narrowed set.
         allowed = filterInNamespace(sub.topic, policy.namespace) ? policy.sub : [];
       } else {
         allowed = [];
@@ -422,15 +684,24 @@ class ClientSessionInternal {
     const requestedRetain = Boolean(packet.retain);
     console.log(`[Publish] 来自 ${socket.clientId} -> 主题 [${topic}] qos=${requestedQos} mid=${messageId}: ${payload.toString()}`);
 
+    if (this.reapExpiredDelegation(socket)) {
+      return;
+    }
     const policy = this.access.get(socket.clientId);
     const acl = this.acl.getAcl(socket.clientId) || [];
     let ok = false;
     if (policy) {
       const namespaceOk = topicInNamespace(topic, policy.namespace);
-      const layerOk = namespaceOk && topicMatchesAny(topic, policy.layerPub);
-      const certOk = namespaceOk && (policy.certPub === null || topicMatchesAny(topic, policy.certPub));
-      ok = namespaceOk && layerOk && certOk;
-      console.log('ClientSessionInternal:handlePublish:policy=<', policy, '> namespaceOk=<', namespaceOk, '> layerOk=<', layerOk, '> certOk=<', certOk, '>');
+      if (policy.source === 'delegation') {
+        // Delegation refresh can only narrow; effective pub is already narrowed.
+        ok = namespaceOk && topicMatchesAny(topic, policy.pub);
+        console.log('ClientSessionInternal:handlePublish:delegation policy pub check ok=<', ok, '>');
+      } else {
+        const layerOk = namespaceOk && topicMatchesAny(topic, policy.layerPub);
+        const certOk = namespaceOk && (policy.certPub === null || topicMatchesAny(topic, policy.certPub));
+        ok = namespaceOk && layerOk && certOk;
+        console.log('ClientSessionInternal:handlePublish:policy=<', policy, '> namespaceOk=<', namespaceOk, '> layerOk=<', layerOk, '> certOk=<', certOk, '>');
+      }
     } else {
       const allowed = [];
       acl.forEach((aclEntry) => {
@@ -563,10 +834,35 @@ class ClientSessionInternal {
 
 
   handlePingreq(socket) {
+    this.reapExpiredDelegation(socket);
     const pingrespPacket = mqttPacket.generate({
       cmd: 'pingresp'
     }, MQTT_5_OPTION);
     socket.write(pingrespPacket);
+  }
+
+  reapExpiredDelegation(socket) {
+    const policy = this.access.get(socket.clientId);
+    if (!policy || policy.source !== 'delegation') {
+      return false;
+    }
+    const exp = policy.delegationToken && policy.delegationToken.exp;
+    if (!Number.isInteger(exp)) {
+      return false;
+    }
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (nowSec < exp) {
+      return false;
+    }
+    console.log(`[Auth] delegation token expired for ${socket.clientId}, revoking delegated access`);
+    this.access.delete(socket.clientId);
+    this.acl.removeAcl(socket.clientId);
+    this.collect.removeAccess(socket.clientId);
+    // Keep the connection but require re-auth; next publish/subscribe will fail.
+    this.sendDisconnect(socket, MQTT_5_REASON_CODE_NOT_AUTHORIZED, {
+      reasonString: 'Delegation token expired'
+    });
+    return true;
   }
 
 }
@@ -614,6 +910,7 @@ const buildEffectiveAclConfig = (baseAcl, embeddedAcl, spaceBinding) => {
 
   const policy = {
     namespace: embeddedAcl.namespace,
+    spaceBinding,
     T: spaceBinding.T,
     I: spaceBinding.I,
     L: spaceBinding.L,
@@ -621,9 +918,8 @@ const buildEffectiveAclConfig = (baseAcl, embeddedAcl, spaceBinding) => {
     layerPub,
     certPub,
     pub: effectivePub,
-    // Reserved for Phase 2 AUTH 0x19 delegation; validated and preserved in
-    // Phase 1 but not enforced until re-authentication is implemented.
     delegation: embeddedAcl.delegation,
+    source: 'cert',
   };
 
   const entries = new Map();
@@ -656,7 +952,123 @@ const buildEffectiveAclConfig = (baseAcl, embeddedAcl, spaceBinding) => {
   return {
     aclConfig: Array.from(entries.values()),
     policy,
+    spaceBinding,
   };
+};
+
+const buildEffectiveAclConfigFromPolicy = (basePolicy, delegation, spaceBinding) => {
+  if (!basePolicy) {
+    throw new Error('Missing base policy');
+  }
+  const resolvedBinding = spaceBinding || basePolicy.spaceBinding || resolveSpaceIdentity(basePolicy);
+  const delegationPolicy = basePolicy.delegation || { allowed: false, scope: null, maxTtlSeconds: null };
+  if (delegationPolicy.allowed !== true) {
+    throw new Error('Delegation not allowed');
+  }
+
+  const delegationScope = delegationPolicy.scope || `${resolvedBinding.T}/${resolvedBinding.I}/#`;
+  const requestedSub = Array.isArray(delegation.sub) && delegation.sub.length > 0 ? delegation.sub : [];
+  const requestedPub = Array.isArray(delegation.pub) && delegation.pub.length > 0 ? delegation.pub : [];
+
+  const scopeSub = intersectFilterLists(requestedSub.length > 0 ? requestedSub : [], [delegationScope]);
+  const scopePub = intersectFilterLists(requestedPub.length > 0 ? requestedPub : [], [delegationScope]);
+
+  if ((requestedSub.length > 0 && scopeSub.length === 0) || (requestedPub.length > 0 && scopePub.length === 0)) {
+    throw new Error('Delegation token exceeds allowed scope');
+  }
+
+  // Token can only narrow, never widen, the cert-derived effective permissions.
+  const effectiveSub = requestedSub.length > 0
+    ? intersectFilterLists(basePolicy.sub, scopeSub)
+    : [];
+  const effectivePub = requestedPub.length > 0
+    ? intersectFilterLists(basePolicy.pub, scopePub)
+    : [];
+
+  if ((requestedSub.length > 0 && effectiveSub.length === 0) || (requestedPub.length > 0 && effectivePub.length === 0)) {
+    throw new Error('Delegation token is outside certificate ACL');
+  }
+
+  const policy = {
+    ...basePolicy,
+    spaceBinding: resolvedBinding,
+    sub: effectiveSub,
+    pub: effectivePub,
+    // Keep cert/layer constraints for auditing/debug; do not widen.
+    source: 'delegation',
+    delegationToken: {
+      exp: delegation.exp ?? null,
+      nbf: delegation.nbf ?? null,
+      iat: delegation.iat ?? null,
+    },
+  };
+
+  return {
+    aclConfig: aclConfigFromPolicy(policy),
+    policy,
+    spaceBinding: resolvedBinding,
+  };
+};
+
+const aclConfigFromPolicy = (policy) => {
+  const entries = new Map();
+  const addAction = (topic, action) => {
+    const existing = entries.get(topic);
+    if (!existing) {
+      entries.set(topic, { topic, action });
+      return;
+    }
+    if (existing.action !== action) {
+      existing.action = 'all';
+    }
+  };
+
+  for (const subTopic of policy.sub || []) {
+    addAction(subTopic, 'read');
+  }
+  for (const pubTopic of policy.pub || []) {
+    addAction(pubTopic, 'write');
+  }
+  return Array.from(entries.values());
+};
+
+const parseEpochSeconds = (value) => {
+  if (value === undefined || value === null || value === '') {
+    return null;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    // Accept seconds or milliseconds.
+    return value > 1e12 ? Math.floor(value / 1000) : Math.floor(value);
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      return n > 1e12 ? Math.floor(n / 1000) : Math.floor(n);
+    }
+    const parsed = Date.parse(trimmed);
+    if (!Number.isNaN(parsed)) {
+      return Math.floor(parsed / 1000);
+    }
+  }
+  return null;
+};
+
+const normalizeFilterList = (value) => {
+  if (value === undefined || value === null) {
+    return [];
+  }
+  const items = Array.isArray(value) ? value : [value];
+  const out = [];
+  for (const item of items) {
+    if (typeof item !== 'string') {
+      continue;
+    }
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    out.push(trimmed);
+  }
+  return out;
 };
 
 const matchTopic = (topic, aclTopic) => {

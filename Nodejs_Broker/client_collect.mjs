@@ -2,6 +2,7 @@ class ClientCollector {
   constructor() {
     this.clients = new Map();
     this.pendingChallenges = new Map();
+    this.access = new Map();
   }
   addClient(clientId, client) {
     this.clients.set(clientId, client);
@@ -9,6 +10,8 @@ class ClientCollector {
 
   removeClient(clientId) {
     this.clients.delete(clientId);
+    this.pendingChallenges.delete(clientId);
+    this.access.delete(clientId);
   }
 
   getClient(clientId) {
@@ -45,9 +48,22 @@ class ClientCollector {
     return Array.from(this.pendingChallenges.entries());
   }
 
+  setAccess(clientId, access) {
+    this.access.set(clientId, access);
+  }
+
+  getAccess(clientId) {
+    return this.access.get(clientId);
+  }
+
+  removeAccess(clientId) {
+    this.access.delete(clientId);
+  }
+
   clear() {
     this.clients.clear();
     this.pendingChallenges.clear();
+    this.access.clear();
   }
 
   hasClient(clientId) {
