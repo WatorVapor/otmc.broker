@@ -791,6 +791,164 @@ test('expired delegated access is reclaimed on publish/subscribe', () => {
     assert.equal(session.internal.acl.getAcl(socket.clientId), undefined);
 });
 
+function setupLeafOnlyDelegationSession({ delegationScope = '{T}/{I}/#', certSub = ['{T}/#'] } = {}) {
+    const socket = createSocket();
+    const session = new ClientSession(socket);
+    const T = 'hash-2';
+    const I = 'hash-3';
+    const L = 'hash-4';
+    // Only the Leaf key signed the challenge: initial layer pub is {T}/{I}/{L}/#.
+    certificateState.verified = new Set([L]);
+    certificateState.aclExtensionJson = JSON.stringify({
+        version: 1,
+        type: 'ceiling',
+        namespace: '{T}',
+        pub: ['{T}/{I}/{L}/#'],
+        sub: certSub,
+        delegation: { allowed: true, scope: delegationScope, maxTtlSeconds: 300 }
+    });
+    const connack = authenticate(session, socket);
+    assert.equal(connack.reasonCode, REASON_SUCCESS);
+
+    // Baseline sanity: Leaf-only session cannot publish outside {T}/{I}/{L}/# yet.
+    session.handlePacket(socket, {
+        cmd: 'publish', topic: `${T}/${I}/line1/status`, payload: Buffer.from('x'), qos: 1, messageId: 1,
+    });
+    assert.equal(onlyPacket(socket).reasonCode, REASON_NOT_AUTHORIZED);
+    socket.writes.length = 0;
+    return { session, socket, T, I, L };
+}
+
+function sendDelegationAuth(session, socket, token) {
+    session.handlePacket(socket, {
+        cmd: 'auth',
+        reasonCode: 0x19,
+        properties: {
+            authenticationMethod: 'certchain',
+            authenticationData: JSON.stringify({ delegationToken: token }),
+        },
+    });
+    const resp = onlyPacket(socket);
+    socket.writes.length = 0;
+    return resp;
+}
+
+function publishReason(session, socket, topic) {
+    session.handlePacket(socket, {
+        cmd: 'publish', topic, payload: Buffer.from('x'), qos: 1, messageId: 7,
+    });
+    const resp = onlyPacket(socket);
+    socket.writes.length = 0;
+    return resp.reasonCode;
+}
+
+test('AUTH 0x19 elevates a Leaf-only session to {T}/{I}/# temporary publish ACL', () => {
+    const { session, socket, T, I, L } = setupLeafOnlyDelegationSession();
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    // Whitepaper `scope` string field (no pub array needed).
+    const resp = sendDelegationAuth(session, socket, {
+        space: T,
+        scope: `${T}/${I}/#`,
+        exp: nowSec + 120,
+    });
+    assert.equal(resp.cmd, 'auth');
+    assert.equal(resp.reasonCode, REASON_SUCCESS);
+    assert.equal(socket.ended, false);
+    assert.equal(resp.properties.userProperties.aclSource, 'delegation');
+    const acl = JSON.parse(resp.properties.userProperties.acl);
+    assert.ok(acl.some((e) => e.topic === `${T}/${I}/#` && (e.action === 'write' || e.action === 'all')));
+    assert.ok(!acl.some((e) => e.topic === `${T}/#` && (e.action === 'write' || e.action === 'all')));
+
+    // Elevated: can publish anywhere under {T}/{I}/#, including sibling leaves.
+    assert.equal(publishReason(session, socket, `${T}/${I}/line1/status`), REASON_SUCCESS);
+    assert.equal(publishReason(session, socket, `${T}/${I}/${L}/own`), REASON_SUCCESS);
+    // Never above {T}/{I}/# or into another I subtree.
+    assert.equal(publishReason(session, socket, `${T}/top-only`), REASON_NOT_AUTHORIZED);
+    assert.equal(publishReason(session, socket, `${T}/other-intermediate/x`), REASON_NOT_AUTHORIZED);
+    assert.equal(publishReason(session, socket, `other-space/${I}/x`), REASON_NOT_AUTHORIZED);
+
+    // Omitting `sub` preserves base certificate subscription ACL (not wiped).
+    session.handlePacket(socket, {
+        cmd: 'subscribe',
+        messageId: 50,
+        subscriptions: [{ topic: `${T}/telemetry`, qos: 0 }, { topic: 'other-space/#', qos: 0 }],
+    });
+    assert.deepEqual(onlyPacket(socket).granted, [REASON_SUCCESS, REASON_NOT_AUTHORIZED]);
+    socket.writes.length = 0;
+
+    // Subsequent 0x19 can narrow, then widen again within delegation scope.
+    const narrow = sendDelegationAuth(session, socket, {
+        scope: `${T}/${I}/line1/#`,
+        exp: nowSec + 120,
+    });
+    assert.equal(narrow.reasonCode, REASON_SUCCESS);
+    assert.equal(publishReason(session, socket, `${T}/${I}/line1/a`), REASON_SUCCESS);
+    assert.equal(publishReason(session, socket, `${T}/${I}/line2/a`), REASON_NOT_AUTHORIZED);
+
+    const widenAgain = sendDelegationAuth(session, socket, {
+        pub: [`${T}/${I}/#`],
+        exp: nowSec + 120,
+    });
+    assert.equal(widenAgain.reasonCode, REASON_SUCCESS);
+    assert.equal(publishReason(session, socket, `${T}/${I}/line2/a`), REASON_SUCCESS);
+});
+
+test('AUTH 0x19 honors a narrower certificate delegation.scope policy', () => {
+    const { session, socket, T, I } = setupLeafOnlyDelegationSession({
+        delegationScope: '{T}/{I}/shared/#',
+    });
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    const ok = sendDelegationAuth(session, socket, {
+        scope: `${T}/${I}/shared/#`,
+        exp: nowSec + 120,
+    });
+    assert.equal(ok.reasonCode, REASON_SUCCESS);
+    assert.equal(publishReason(session, socket, `${T}/${I}/shared/a`), REASON_SUCCESS);
+    assert.equal(publishReason(session, socket, `${T}/${I}/line1/b`), REASON_NOT_AUTHORIZED);
+
+    // Requesting broader than delegation.scope must be rejected and disconnect.
+    const broad = sendDelegationAuth(session, socket, {
+        scope: `${T}/${I}/#`,
+        exp: nowSec + 120,
+    });
+    assert.equal(broad.cmd, 'disconnect');
+    assert.equal(broad.reasonCode, REASON_NOT_AUTHORIZED);
+    assert.equal(socket.ended, true);
+});
+
+test('AUTH 0x19 rejects out-of-scope, malformed, or cross-space publish scopes', () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const badScopes = (T, I) => [
+        { scope: `${T}/#`, exp: nowSec + 60 },                       // Top-level scope
+        { scope: `${T}/other-inter/x`, exp: nowSec + 60 },            // Sibling I subtree
+        { scope: 'other-space/x/#', exp: nowSec + 60 },               // Cross Space
+        { scope: `${T}/${I}/#/${'nested'}`, exp: nowSec + 60 },       // Invalid # position
+        { scope: `${T}/${I}/bad+level`, exp: nowSec + 60 },           // Invalid + position
+    ];
+
+    for (const token of badScopes('hash-2', 'hash-3')) {
+        const { session, socket } = setupLeafOnlyDelegationSession();
+        const resp = sendDelegationAuth(session, socket, token);
+        assert.equal(resp.cmd, 'disconnect');
+        assert.equal(resp.reasonCode, REASON_NOT_AUTHORIZED);
+        assert.equal(socket.ended, true);
+    }
+
+    // Explicit sub outside certificate sub ceiling is also rejected.
+    {
+        const { session, socket, T } = setupLeafOnlyDelegationSession({ certSub: ['hash-2/hash-3/#'] });
+        const resp = sendDelegationAuth(session, socket, {
+            sub: [`${T}/#`],
+            exp: nowSec + 60,
+        });
+        assert.equal(resp.cmd, 'disconnect');
+        assert.equal(resp.reasonCode, REASON_NOT_AUTHORIZED);
+        assert.equal(socket.ended, true);
+    }
+});
+
 test('A failed AUTH attempt also consumes the pending challenge', () => {
     const session = new ClientSession(createSocket());
     const socket = connect(session, { clientId: 'failed-auth-client' });

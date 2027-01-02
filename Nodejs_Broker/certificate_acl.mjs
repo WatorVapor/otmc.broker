@@ -385,7 +385,7 @@ function parseDelegationPolicy(spec, hashes, namespace) {
  *   }
  * `sub` defaults to [`${T}/#`] when the extension does not declare it.
  * `pub` is null when the extension does not declare it (no extra narrowing).
- * `delegation` is validated and preserved for Phase 2; it is not enforced yet.
+ * `delegation` is validated and enforced by Broker AUTH 0x19 delegation refresh.
  */
 export function resolveAclExtension(jsonText, spaceIdentity) {
   const hashes = resolveSpaceIdentity(spaceIdentity);

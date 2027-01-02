@@ -46,6 +46,8 @@ let parent;
 let customChain;
 let invalidChain;
 let defaultChain;
+let delegationChain;
+let narrowDelegationChain;
 let serial = 1;
 
 function openssl(args) {
@@ -274,6 +276,28 @@ before(() => {
         })
     );
     defaultChain = buildSpaceChain('default', undefined);
+    delegationChain = buildSpaceChain(
+        'delegation',
+        JSON.stringify({
+            version: 1,
+            type: 'ceiling',
+            namespace: '{T}',
+            pub: ['{T}/{I}/{L}/#'],
+            sub: ['{T}/#'],
+            delegation: { allowed: true, scope: '{T}/{I}/#', maxTtlSeconds: 300 },
+        })
+    );
+    narrowDelegationChain = buildSpaceChain(
+        'delegation-narrow',
+        JSON.stringify({
+            version: 1,
+            type: 'ceiling',
+            namespace: '{T}',
+            pub: ['{T}/{I}/{L}/#'],
+            sub: ['{T}/#'],
+            delegation: { allowed: true, scope: '{T}/{I}/shared/#' },
+        })
+    );
 });
 
 beforeEach(() => {
@@ -363,6 +387,142 @@ test('real chain: 5-minute challenge time window is enforced', { skip }, () => {
         ]).reasonCode,
         0x87
     );
+});
+
+function sendDelegationAuth(session, socket, token) {
+    socket.writes.length = 0;
+    session.handlePacket(socket, {
+        cmd: 'auth',
+        reasonCode: 0x19,
+        properties: {
+            authenticationMethod: 'certchain',
+            authenticationData: JSON.stringify({ delegationToken: token }),
+        },
+    });
+    return lastPacket(socket);
+}
+
+function publishQos1(session, socket, topic, messageId) {
+    socket.writes.length = 0;
+    session.handlePacket(socket, {
+        cmd: 'publish',
+        topic,
+        payload: Buffer.from('ok'),
+        qos: 1,
+        messageId,
+    });
+    return lastPacket(socket);
+}
+
+test('real chain: Leaf-only session elevates to {T}/{I}/# via AUTH 0x19 delegation token', { skip }, () => {
+    configure(delegationChain);
+    const { session, socket, challenge } = connect('e2e-delegation-leaf');
+    // Only Leaf private key signs the challenge (no Intermediate private key).
+    const connack = sendAuth(session, socket, delegationChain, [
+        signedChallenge(delegationChain, challenge),
+    ]);
+    assert.equal(connack.reasonCode, 0x00);
+
+    const { T, I, L } = delegationChain;
+    // Before delegation: only {T}/{I}/{L}/# is writable.
+    assert.equal(publishQos1(session, socket, `${T}/${I}/line1/status`, 20).reasonCode, 0x87);
+    assert.equal(publishQos1(session, socket, `${T}/${I}/${L}/boot`, 21).reasonCode, 0x00);
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const authResp = sendDelegationAuth(session, socket, {
+        space: T,
+        scope: `${T}/${I}/#`,
+        exp: nowSec + 120,
+    });
+    assert.equal(authResp.cmd, 'auth');
+    assert.equal(authResp.reasonCode, 0x00);
+    assert.equal(socket.ended, false);
+    assert.equal(authResp.properties.userProperties.aclSource, 'delegation');
+    const acl = JSON.parse(authResp.properties.userProperties.acl);
+    assert.ok(acl.some((e) => e.topic === `${T}/${I}/#` && (e.action === 'write' || e.action === 'all')));
+
+    // Elevated temporary publish ACL allows sibling topics under {T}/{I}/#.
+    assert.equal(publishQos1(session, socket, `${T}/${I}/line1/status`, 22).reasonCode, 0x00);
+    assert.equal(publishQos1(session, socket, `${T}/${I}/line2/other`, 23).reasonCode, 0x00);
+    // Still cannot exceed {T}/{I}/# or cross Space boundaries.
+    assert.equal(publishQos1(session, socket, `${T}/outside-i`, 24).reasonCode, 0x87);
+    assert.equal(publishQos1(session, socket, 'other-space/topic', 25).reasonCode, 0x87);
+
+    // Base subscription ACL ({T}/#) is preserved when token omits sub.
+    socket.writes.length = 0;
+    session.handlePacket(socket, {
+        cmd: 'subscribe',
+        messageId: 26,
+        subscriptions: [{ topic: `${T}/#`, qos: 0 }],
+    });
+    assert.deepEqual(lastPacket(socket).granted, [0]);
+
+    // Re-auth to a narrower scope on the same connection takes effect.
+    const narrowed = sendDelegationAuth(session, socket, {
+        scope: `${T}/${I}/${L}/cmd/#`,
+        exp: nowSec + 120,
+    });
+    assert.equal(narrowed.cmd, 'auth');
+    assert.equal(narrowed.reasonCode, 0x00);
+    assert.equal(publishQos1(session, socket, `${T}/${I}/line1/status`, 27).reasonCode, 0x87);
+    assert.equal(publishQos1(session, socket, `${T}/${I}/${L}/cmd/go`, 28).reasonCode, 0x00);
+});
+
+test('real chain: delegation scope respects certificate delegation.scope ceiling', { skip }, () => {
+    configure(narrowDelegationChain);
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    // Requesting broader than delegation.scope is rejected and disconnects.
+    {
+        const { session, socket, challenge } = connect('e2e-delegation-too-broad');
+        const connack = sendAuth(session, socket, narrowDelegationChain, [
+            signedChallenge(narrowDelegationChain, challenge),
+        ]);
+        assert.equal(connack.reasonCode, 0x00);
+        const { T, I } = narrowDelegationChain;
+        const resp = sendDelegationAuth(session, socket, {
+            scope: `${T}/${I}/#`,
+            exp: nowSec + 60,
+        });
+        assert.equal(resp.cmd, 'disconnect');
+        assert.equal(resp.reasonCode, 0x87);
+        assert.equal(socket.ended, true);
+    }
+
+    // Within delegation.scope (but wider than Leaf's {T}/{I}/{L}/#) succeeds.
+    {
+        const { session, socket, challenge } = connect('e2e-delegation-in-policy');
+        const connack = sendAuth(session, socket, narrowDelegationChain, [
+            signedChallenge(narrowDelegationChain, challenge),
+        ]);
+        assert.equal(connack.reasonCode, 0x00);
+        const { T, I } = narrowDelegationChain;
+        const resp = sendDelegationAuth(session, socket, {
+            scope: `${T}/${I}/shared/#`,
+            exp: nowSec + 60,
+        });
+        assert.equal(resp.cmd, 'auth');
+        assert.equal(resp.reasonCode, 0x00);
+        assert.equal(publishQos1(session, socket, `${T}/${I}/shared/a`, 30).reasonCode, 0x00);
+        assert.equal(publishQos1(session, socket, `${T}/${I}/outside/b`, 31).reasonCode, 0x87);
+    }
+
+    // Never allow delegation to grant Top's {T}/# scope.
+    {
+        const { session, socket, challenge } = connect('e2e-delegation-top-scope');
+        const connack = sendAuth(session, socket, narrowDelegationChain, [
+            signedChallenge(narrowDelegationChain, challenge),
+        ]);
+        assert.equal(connack.reasonCode, 0x00);
+        const { T } = narrowDelegationChain;
+        const resp = sendDelegationAuth(session, socket, {
+            pub: [`${T}/#`],
+            exp: nowSec + 60,
+        });
+        assert.equal(resp.cmd, 'disconnect');
+        assert.equal(resp.reasonCode, 0x87);
+        assert.equal(socket.ended, true);
+    }
 });
 
 test('real chain: missing or invalid ACL extension falls back to default ceiling ACL', { skip }, () => {

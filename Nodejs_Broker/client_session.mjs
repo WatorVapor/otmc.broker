@@ -570,7 +570,8 @@ class ClientSessionInternal {
       throw new Error('Delegation token TTL exceeds certificate policy');
     }
 
-    const pub = normalizeFilterList(parsed.pub ?? parsed.publish ?? (parsed.acl && parsed.acl.pub));
+    const rawPub = parsed.pub ?? parsed.publish ?? (parsed.acl && parsed.acl.pub) ?? parsed.scope;
+    const pub = normalizeFilterList(rawPub);
     let subCandidate = parsed.subFilters ?? parsed.subscribe ?? parsed.subscriptions ?? parsed.subs ?? (parsed.acl && parsed.acl.sub);
     if (subCandidate === undefined && parsed.sub !== undefined) {
       // Disambiguate: JWT-style `sub` subject is a plain string; MQTT filter lists are arrays
@@ -693,7 +694,8 @@ class ClientSessionInternal {
     if (policy) {
       const namespaceOk = topicInNamespace(topic, policy.namespace);
       if (policy.source === 'delegation') {
-        // Delegation refresh can only narrow; effective pub is already narrowed.
+        // policy.pub holds the effective temporary publish filters validated
+        // against the delegation policy scope during AUTH 0x19 refresh.
         ok = namespaceOk && topicMatchesAny(topic, policy.pub);
         console.log('ClientSessionInternal:handlePublish:delegation policy pub check ok=<', ok, '>');
       } else {
@@ -915,6 +917,7 @@ const buildEffectiveAclConfig = (baseAcl, embeddedAcl, spaceBinding) => {
     I: spaceBinding.I,
     L: spaceBinding.L,
     sub: embeddedAcl.sub,
+    baseSub: embeddedAcl.sub,
     layerPub,
     certPub,
     pub: effectivePub,
@@ -956,6 +959,25 @@ const buildEffectiveAclConfig = (baseAcl, embeddedAcl, spaceBinding) => {
   };
 };
 
+const isValidFilterInNamespace = (filter, namespace) => {
+  if (typeof filter !== 'string' || filter.length === 0 || filter.includes('\0')) {
+    return false;
+  }
+  if (!filterInNamespace(filter, namespace)) {
+    return false;
+  }
+  const levels = filter.split('/');
+  for (let i = 0; i < levels.length; i++) {
+    const level = levels[i];
+    if (level === '#') {
+      if (i !== levels.length - 1) return false;
+    } else if (level !== '+' && (level.includes('#') || level.includes('+'))) {
+      return false;
+    }
+  }
+  return true;
+};
+
 const buildEffectiveAclConfigFromPolicy = (basePolicy, delegation, spaceBinding) => {
   if (!basePolicy) {
     throw new Error('Missing base policy');
@@ -966,27 +988,46 @@ const buildEffectiveAclConfigFromPolicy = (basePolicy, delegation, spaceBinding)
     throw new Error('Delegation not allowed');
   }
 
-  const delegationScope = delegationPolicy.scope || `${resolvedBinding.T}/${resolvedBinding.I}/#`;
-  const requestedSub = Array.isArray(delegation.sub) && delegation.sub.length > 0 ? delegation.sub : [];
-  const requestedPub = Array.isArray(delegation.pub) && delegation.pub.length > 0 ? delegation.pub : [];
-
-  const scopeSub = intersectFilterLists(requestedSub.length > 0 ? requestedSub : [], [delegationScope]);
-  const scopePub = intersectFilterLists(requestedPub.length > 0 ? requestedPub : [], [delegationScope]);
-
-  if ((requestedSub.length > 0 && scopeSub.length === 0) || (requestedPub.length > 0 && scopePub.length === 0)) {
-    throw new Error('Delegation token exceeds allowed scope');
+  // Delegation elevates/refreshes the temporary publish ACL up to the Space's
+  // delegation policy scope, never above the session's verified {T}/{I}/#.
+  // Do NOT intersect with the session's current (e.g. Leaf-only) policy.pub,
+  // which would prevent a Leaf from being delegated its Intermediate scope.
+  const maxDelegationScope = `${resolvedBinding.T}/${resolvedBinding.I}/#`;
+  const delegationScope = delegationPolicy.scope || maxDelegationScope;
+  const scopeCeiling = intersectFilterLists([delegationScope], [maxDelegationScope]);
+  if (scopeCeiling.length === 0) {
+    throw new Error('Delegation policy scope exceeds {T}/{I}/#');
   }
 
-  // Token can only narrow, never widen, the cert-derived effective permissions.
-  const effectiveSub = requestedSub.length > 0
-    ? intersectFilterLists(basePolicy.sub, scopeSub)
-    : [];
-  const effectivePub = requestedPub.length > 0
-    ? intersectFilterLists(basePolicy.pub, scopePub)
-    : [];
+  const requestedSub = Array.isArray(delegation.sub) ? delegation.sub : [];
+  const requestedPub = Array.isArray(delegation.pub) ? delegation.pub : [];
 
-  if ((requestedSub.length > 0 && effectiveSub.length === 0) || (requestedPub.length > 0 && effectivePub.length === 0)) {
-    throw new Error('Delegation token is outside certificate ACL');
+  // Each requested filter must be wholly contained in the allowed ceiling;
+  // partially-overlapping or out-of-namespace scopes are rejected, not silently trimmed.
+  for (const filter of requestedPub) {
+    if (!isValidFilterInNamespace(filter, resolvedBinding.T) || !subscriptionAllowed(filter, scopeCeiling)) {
+      throw new Error(`Delegation token exceeds allowed scope: ${filter}`);
+    }
+  }
+
+  // Subscriptions keep their current ACL unless explicitly specified; explicit
+  // subscription rules must stay inside the certificate's base subscription ACL.
+  const baseSub = Array.isArray(basePolicy.baseSub) ? basePolicy.baseSub : (basePolicy.sub || []);
+  for (const filter of requestedSub) {
+    if (!isValidFilterInNamespace(filter, resolvedBinding.T) || !subscriptionAllowed(filter, baseSub)) {
+      throw new Error(`Delegation token sub filter exceeds certificate ACL: ${filter}`);
+    }
+  }
+
+  const effectivePub = requestedPub.length > 0
+    ? [...new Set(requestedPub)]
+    : [...(basePolicy.pub || [])];
+  const effectiveSub = requestedSub.length > 0
+    ? [...new Set(requestedSub)]
+    : [...(basePolicy.sub || [])];
+
+  if (effectivePub.length === 0 && effectiveSub.length === 0) {
+    throw new Error('Delegation token must include pub/scope or sub filters');
   }
 
   const policy = {
@@ -994,7 +1035,6 @@ const buildEffectiveAclConfigFromPolicy = (basePolicy, delegation, spaceBinding)
     spaceBinding: resolvedBinding,
     sub: effectiveSub,
     pub: effectivePub,
-    // Keep cert/layer constraints for auditing/debug; do not widen.
     source: 'delegation',
     delegationToken: {
       exp: delegation.exp ?? null,
